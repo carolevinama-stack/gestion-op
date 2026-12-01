@@ -271,6 +271,26 @@ await verifier('un lot à cheval sur deux tables est validé ensemble', async ()
   await nettoyage.commit();
 });
 
+await verifier('la lecture par identifiants ne ramène que les OP demandés', async () => {
+  // Ouvrir un bordereau lit exactement ses OP, par leur identifiant, au lieu
+  // de parcourir toute la source : c'est ce qui a mis fin au troisième
+  // dépassement du quota de lectures. L'interprète traduit documentId() par la
+  // colonne id — une traduction qu'aucun test hors ligne ne peut vérifier.
+  const demandes = ['op-BM-030', 'op-BM-031'];
+  const snap = await bd.getDocs(bd.query(
+    bd.collection(bd.db, 'ops'),
+    bd.where(bd.documentId(), 'in', demandes)
+  ));
+  egal(snap.docs.map(d => d.id).sort(), demandes, 'les OP demandés, et eux seuls');
+
+  // Un identifiant inconnu ne fait pas échouer la lecture : il ne ramène rien.
+  const avecInconnu = await bd.getDocs(bd.query(
+    bd.collection(bd.db, 'ops'),
+    bd.where(bd.documentId(), 'in', ['op-BM-030', 'op-qui-nexiste-pas'])
+  ));
+  egal(avecInconnu.docs.map(d => d.id), ['op-BM-030'], 'identifiant inconnu ignoré');
+});
+
 await verifier("un lot dont un OP est introuvable n'écrit RIEN", async () => {
   const btRef = bd.doc(bd.db, 'bordereaux', 'bt-fantome-beb');
   const statutAvant = (await bd.getDoc(bd.doc(bd.db, 'ops', 'op-BM-032'))).data().statut;

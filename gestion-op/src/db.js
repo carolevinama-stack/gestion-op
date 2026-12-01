@@ -54,6 +54,9 @@ const TABLE = {
 // eux utilise un index. Un champ absent de cette liste reste interrogeable
 // (via data->>champ), simplement sans index — le résultat est le même.
 const COLONNE = {
+  // Identifiant du document : where(documentId(), 'in', [...]) permet de lire
+  // un lot d'OP précis sans parcourir la table.
+  __name__:        'id',
   sourceId:        'source_id',
   exerciceId:      'exercice_id',
   statut:          'statut',
@@ -110,6 +113,7 @@ export function doc(a, b, c) {
 
 // ---------- Contraintes de requête ----------
 
+export const documentId = () => '__name__';
 export const where   = (champ, operateur, valeur) => ({ __c: 'where', champ, operateur, valeur });
 
 // or() combine plusieurs conditions en alternative. AppContext s'en sert

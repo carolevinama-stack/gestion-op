@@ -5,7 +5,7 @@ import { useAppContext } from '../context/AppContext';
 // runTransaction, qui gardent leurs garanties (lot validé d'un bloc,
 // transaction rejouée si un document lu a changé). Seule cette ligne
 // change ; aucun calcul n'est modifié.
-import { db, collection, doc, updateDoc, writeBatch, getDocs, query, where } from '../db';
+import { db, collection, doc, updateDoc, writeBatch } from '../db';
 //                                                             ^^^^^^^^^
 import { styles } from '../utils/styles';
 import { formatMontant, escapeHtml, montantEnLettres, formatNumeroOp } from '../utils/formatters';
@@ -16,6 +16,7 @@ import { P, Badge, Empty, STab, IBtn, ActionBtn, Modal, ModalAlert, formatDate }
 import { enregistrerJournal, nomUtilisateurJournal, ACTIONS_JOURNAL } from '../utils/journal';
 import { misesAJourReintroduction } from '../utils/differes';
 import Pagination from '../components/Pagination';
+import { lireOpsParIds } from '../utils/lireOps';
 
 // ============================================================
 // ICÔNES
@@ -242,15 +243,13 @@ const PageCircuitCF = () => {
       // 2. FORCE LE RAFRAÎCHISSEMENT : on relit les OP depuis Firestore pour
       // avoir leur version la plus à jour dans la modale.
       //
-      // La requête se limite à la source du bordereau. Elle lisait auparavant la
-      // collection ops ENTIÈRE, archives de tous les exercices comprises, à
-      // chaque ouverture d'un bordereau — une des causes du dépassement du quota
-      // de lectures du 9 septembre 2026. La modale ne montre que les OP de ce
-      // bordereau, qui appartiennent tous à cette source : rien n'est perdu.
-      // Un seul filtre d'égalité, donc aucun index composite à créer.
-      const snapshot = await getDocs(query(collection(db, 'ops'), where('sourceId', '==', bt.sourceId)));
-
-      const freshOpsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      // On ne lit QUE les OP de ce bordereau. La requête portait auparavant sur
+      // toute la source, archives de tous les exercices comprises : ouvrir un
+      // bordereau coûtait autant de lectures que la source comptait d'OP, alors
+      // que la fenêtre n'en affiche qu'une poignée. Vingt bordereaux ouverts
+      // dans la journée suffisaient à épuiser le quota quotidien — c'est la
+      // cause du dépassement du 1er décembre 2026.
+      const freshOpsList = await lireOpsParIds(db, bt.opsIds);
 
       // Le setOps global qui se trouvait ici a été retiré : il écrasait la liste
       // maintenue par l'écouteur temps réel avec un contenu d'une autre portée,
