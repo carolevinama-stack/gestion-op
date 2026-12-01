@@ -21,13 +21,22 @@ jest.mock('../firebase', () => ({ db: {}, auth: {} }));
 // aux tests de dire QUEL OP a été écrit, et pas seulement qu'il y a eu écriture.
 // Déclarées en fonctions simples, et non en jest.fn : Create React App remet les
 // doublures à zéro avant chaque test, ce qui effacerait leur comportement.
+const mockAppelsWhere = [];
+
 jest.mock('firebase/firestore', () => ({
   collection: (_db, nom) => ({ nom }),
   doc: (...a) => ({ id: a.length >= 3 ? a[2] : 'nouveau-doc', cible: a[1]?.nom || a[1] }),
   updateDoc: (...a) => mockUpdateDoc(...a),
   getDocs: (...a) => mockGetDocs(...a),
   query: () => ({}),
-  where: () => ({}),
+  // Les filtres sont notés pour que les tests puissent dire CE QUI est demandé
+  // à la base, et pas seulement qu'une lecture a eu lieu : la dépense en
+  // lectures est devenue un sujet à part entière.
+  documentId: () => '__name__',
+  where: (champ, operateur, valeurs) => {
+    mockAppelsWhere.push({ champ, operateur, valeurs });
+    return {};
+  },
   writeBatch: () => ({ set: mockBatchSet, update: mockBatchUpdate, delete: mockBatchDelete, commit: mockCommit }),
 }));
 
@@ -640,5 +649,43 @@ describe('Circuit CF — retirer un OP à la corbeille', () => {
     await ouvrirAvecFantome();
     const bordereau = mockBatchUpdate.mock.calls.map(([ref, data]) => ({ id: ref.id, ...data })).find(e => e.id === 'bt3');
     expect(bordereau).toMatchObject({ nbOps: 1 });
+  });
+});
+
+// Firestore facture chaque document lu, et le forfait s'arrête à 50 000 par
+// jour. Ouvrir un bordereau relisait TOUS les OP de sa source, archives de tous
+// les exercices comprises, pour n'en afficher qu'une poignée : vingt bordereaux
+// ouverts dans la journée suffisaient à épuiser le quota et à bloquer
+// l'application jusqu'au lendemain. C'est arrivé trois fois.
+//
+// Ce test porte sur la dépense, pas sur l'affichage : l'affichage était déjà
+// juste. Rien à l'écran ne signale une lecture de trop — d'où ce garde-fou.
+describe('Circuit CF — ouvrir un bordereau ne lit que ses OP', () => {
+  const ouvrir = async () => {
+    mockAppelsWhere.length = 0;
+    mockGetDocs.mockImplementation(async () => ({
+      docs: ops().map(o => ({ id: o.id, data: () => o })),
+    }));
+    await allerA('Bordereaux');
+    await userEvent.click(screen.getByTitle('Modifier'));
+    await screen.findByText(/Gestion Bordereau CF/);
+  };
+
+  test('la base n\'est interrogée que sur les OP du bordereau', async () => {
+    render(<PageCircuitCF />);
+    await ouvrir();
+    expect(mockAppelsWhere).toHaveLength(1);
+    const filtre = mockAppelsWhere[0];
+    expect(filtre.operateur).toBe('in');
+    expect(filtre.valeurs).toEqual(['op4', 'op5']); // les OP de ce bordereau, et eux seuls
+  });
+
+  // La source entière, c'était l'ancienne requête. Si elle revenait, elle
+  // repasserait inaperçue : la fenêtre afficherait exactement la même chose.
+  test('la source entière n\'est plus demandée', async () => {
+    render(<PageCircuitCF />);
+    await ouvrir();
+    expect(mockAppelsWhere.some(f => f.champ === 'sourceId')).toBe(false);
+    expect(mockAppelsWhere.some(f => f.operateur === '==')).toBe(false);
   });
 });
