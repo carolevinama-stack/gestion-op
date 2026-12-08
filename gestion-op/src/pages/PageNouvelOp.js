@@ -23,6 +23,7 @@ import { db } from '../firebase';
 import { collection, doc, getDocs, getDoc, query, where, runTransaction } from 'firebase/firestore';
 import MontantInput from '../components/MontantInput';
 import Autocomplete from '../components/Autocomplete';
+import { noterLecture } from '../utils/compteurLectures';
 
 // ==================== CONFIGURATION MODALE ====================
 const MODAL_STYLES = {
@@ -504,6 +505,8 @@ const PageNouvelOp = () => {
             const snapExercice = await getDocs(query(collection(db, 'ops'), where('sourceId', '==', activeSource), where('exerciceId', '==', exerciceActif.id)));
             docsPourEngagements = snapExercice.docs;
           }
+
+          noterLecture("Budget revérifié à l'enregistrement", docsPourEngagements.length, false);
 
           const engagementsReels = calculerEngagementsAnterieurs(
             docsPourEngagements.map(d => d.data()),

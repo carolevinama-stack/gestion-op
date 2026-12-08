@@ -7,6 +7,7 @@
 // Cette fonction lit exactement les OP demandés, et rien d'autre. Un bordereau
 // de douze OP coûte douze lectures, qu'il y en ait cent ou dix mille en base.
 import { collection, documentId, getDocs, query, where } from 'firebase/firestore';
+import { noterLecture } from './compteurLectures';
 
 // Firestore n'accepte pas plus de 30 valeurs dans un « in » : au-delà, la
 // lecture se fait en plusieurs requêtes. Les doublons et les trous sont
@@ -26,5 +27,7 @@ export const lireOpsParIds = async (db, ids) => {
   const reponses = await Promise.all(
     lots.map(lot => getDocs(query(collection(db, 'ops'), where(documentId(), 'in', lot))))
   );
-  return reponses.flatMap(snap => snap.docs.map(d => ({ id: d.id, ...d.data() })));
+  const lus = reponses.flatMap(snap => snap.docs.map(d => ({ id: d.id, ...d.data() })));
+  noterLecture("OP d'un bordereau ouvert", lus.length, false);
+  return lus;
 };
