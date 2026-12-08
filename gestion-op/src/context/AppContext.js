@@ -214,7 +214,7 @@ export function AppProvider({ user, children }) {
     const ecouterCollectionStable = (requete, appliquer, libelle) => new Promise((resoudre) => {
       let premiereReponse = true;
       const arreter = onSnapshot(requete, (snapshot) => {
-        noterLecture(libelle, snapshot.size, snapshot.metadata.fromCache);
+        noterLecture(libelle, snapshot.size, snapshot.metadata.fromCache, snapshot.docChanges().length);
         appliquer(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
         if (premiereReponse) { premiereReponse = false; resoudre(); }
       }, (erreur) => {
@@ -290,7 +290,7 @@ export function AppProvider({ user, children }) {
             ))
           : query(collection(db, 'ops'), where('statut', 'in', STATUTS_NON_CLOS));
         unsubOps = onSnapshot(opsQuery, (snapshot) => {
-          noterLecture('OP (écoute temps réel)', snapshot.size, snapshot.metadata.fromCache);
+          noterLecture('OP (écoute temps réel)', snapshot.size, snapshot.metadata.fromCache, snapshot.docChanges().length);
           setOpsLive(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
         }, (error) => {
           console.error('Erreur écoute temps réel OPs:', error);
@@ -304,7 +304,7 @@ export function AppProvider({ user, children }) {
           ? query(collection(db, 'bordereaux'), where('exerciceId', '==', activeExerciceId))
           : query(collection(db, 'bordereaux'));
         unsubBordereaux = onSnapshot(btQuery, (snapshot) => {
-          noterLecture('Bordereaux (écoute temps réel)', snapshot.size, snapshot.metadata.fromCache);
+          noterLecture('Bordereaux (écoute temps réel)', snapshot.size, snapshot.metadata.fromCache, snapshot.docChanges().length);
           console.log(`AppContext: Mise à jour reçue pour Bordereaux (${snapshot.size})`);
           setBordereauxLive(snapshot.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
         }, (error) => {

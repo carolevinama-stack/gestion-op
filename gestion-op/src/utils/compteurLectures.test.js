@@ -68,3 +68,26 @@ describe('Compteur de lectures — il ne doit jamais gêner', () => {
     expect(lecturesDeLaSession()).toMatchObject({ total: 0, lignes: [] });
   });
 });
+
+// Quand une écoute reprend après un rechargement, Firestore renvoie TOUS les
+// documents — depuis la mémoire locale — mais ne fait payer que ceux qui ont
+// changé. Sans cette distinction, une écoute qui reprend parfaitement bien
+// paraît aussi coûteuse qu'un premier chargement, et on corrigerait le mauvais
+// problème.
+describe('Compteur de lectures — ce qui a réellement changé', () => {
+  beforeEach(() => oublierLectures());
+
+  test('les documents changés sont comptés à part du volume renvoyé', () => {
+    noterLecture('OP', 1182, false, 1182); // premier chargement : tout est nouveau
+    noterLecture('OP', 1182, false, 3);    // reprise : trois OP ont bougé
+    const { lignes, totalModifies } = lecturesDeLaSession();
+    expect(lignes[0].documents).toBe(2364);
+    expect(totalModifies).toBe(1185);
+    expect(lignes[0].modifies).toBe(1185);
+  });
+
+  test('une lecture sans cette information ne fausse pas le total', () => {
+    noterLecture('Budgets', 4, false);
+    expect(lecturesDeLaSession().totalModifies).toBe(0);
+  });
+});

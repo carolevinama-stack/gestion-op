@@ -700,6 +700,7 @@ const CompteurDeLectures = () => {
         <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DOCUMENTS LUS</div><div style={{ fontSize: 26, fontWeight: 800, color: P.text }}>{mesure.total}</div></div>
         <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DONT FACTURÉS (SERVEUR)</div><div style={{ fontSize: 26, fontWeight: 800, color: '#C43E3E' }}>{mesure.totalServeur}</div></div>
         <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DONT GRATUITS (MÉMOIRE)</div><div style={{ fontSize: 26, fontWeight: 800, color: '#2E7D32' }}>{mesure.totalCache}</div></div>
+        <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DONT RÉELLEMENT CHANGÉS</div><div style={{ fontSize: 26, fontWeight: 800, color: P.text }}>{mesure.totalModifies}</div></div>
         <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DEPUIS</div><div style={{ fontSize: 26, fontWeight: 800, color: P.text }}>{mesure.minutes} min</div></div>
       </div>
 
@@ -713,6 +714,7 @@ const CompteurDeLectures = () => {
               <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>Documents</th>
               <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>Du serveur</th>
               <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>De la mémoire</th>
+              <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>Changés</th>
               <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>Fois</th>
             </tr>
           </thead>
@@ -723,6 +725,7 @@ const CompteurDeLectures = () => {
                 <td style={{ ...cellule, textAlign: 'right', fontWeight: 700 }}>{l.documents}</td>
                 <td style={{ ...cellule, textAlign: 'right', color: l.duServeur > 0 ? '#C43E3E' : P.textSec }}>{l.duServeur}</td>
                 <td style={{ ...cellule, textAlign: 'right', color: l.duCache > 0 ? '#2E7D32' : P.textSec }}>{l.duCache}</td>
+                <td style={{ ...cellule, textAlign: 'right', fontWeight: 700 }}>{l.modifies}</td>
                 <td style={{ ...cellule, textAlign: 'right', color: P.textSec }}>{l.appels}</td>
               </tr>
             ))}

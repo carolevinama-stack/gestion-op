@@ -15,19 +15,26 @@
 const lectures = [];
 const debutSession = Date.now();
 
-export const noterLecture = (source, nombre, depuisLeCache = null) => {
+// `modifies` : le nombre de documents qui ont réellement CHANGÉ dans cette
+// réponse. C'est l'information la plus proche de ce qui est facturé quand une
+// écoute reprend après un rechargement : Firestore renvoie alors l'ensemble
+// des documents depuis la mémoire locale, mais ne fait payer que la différence.
+// Sans cette colonne, une écoute qui reprend bien paraît aussi chère qu'un
+// premier chargement — et on corrigerait le mauvais problème.
+export const noterLecture = (source, nombre, depuisLeCache = null, modifies = null) => {
   if (!source || !Number.isFinite(nombre)) return;
-  lectures.push({ source, nombre, depuisLeCache, instant: Date.now() });
+  lectures.push({ source, nombre, depuisLeCache, modifies, instant: Date.now() });
 };
 
 export const lecturesDeLaSession = () => {
   const parSource = new Map();
-  lectures.forEach(({ source, nombre, depuisLeCache }) => {
-    const ligne = parSource.get(source) || { source, documents: 0, appels: 0, duServeur: 0, duCache: 0 };
+  lectures.forEach(({ source, nombre, depuisLeCache, modifies }) => {
+    const ligne = parSource.get(source) || { source, documents: 0, appels: 0, duServeur: 0, duCache: 0, modifies: 0 };
     ligne.documents += nombre;
     ligne.appels += 1;
     if (depuisLeCache === true) ligne.duCache += nombre;
     if (depuisLeCache === false) ligne.duServeur += nombre;
+    if (Number.isFinite(modifies)) ligne.modifies += modifies;
     parSource.set(source, ligne);
   });
   const lignes = [...parSource.values()].sort((a, b) => b.documents - a.documents);
@@ -35,6 +42,7 @@ export const lecturesDeLaSession = () => {
     total: lignes.reduce((s, l) => s + l.documents, 0),
     totalServeur: lignes.reduce((s, l) => s + l.duServeur, 0),
     totalCache: lignes.reduce((s, l) => s + l.duCache, 0),
+    totalModifies: lignes.reduce((s, l) => s + l.modifies, 0),
     minutes: Math.max(1, Math.round((Date.now() - debutSession) / 60000)),
     lignes,
   };
