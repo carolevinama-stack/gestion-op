@@ -1,4 +1,4 @@
-import { noterLecture, lecturesDeLaSession, oublierLectures } from './compteurLectures';
+import { noterLecture, lecturesDeLaSession, lecturesDuJour, oublierLectures, oublierLecturesDuJour } from './compteurLectures';
 
 // ==================== COMPTEUR DE LECTURES ====================
 // Trois dépassements du quota Firebase ont été diagnostiqués en lisant le code
@@ -89,5 +89,55 @@ describe('Compteur de lectures — ce qui a réellement changé', () => {
   test('une lecture sans cette information ne fausse pas le total', () => {
     noterLecture('Budgets', 4, false);
     expect(lecturesDeLaSession().totalModifies).toBe(0);
+  });
+});
+
+// Le compte d'une page ouverte ne dit rien d'une journée de travail : il
+// disparaît à chaque rechargement, alors que le quota, lui, se compte par
+// jour. Ce cumul-ci survit aux rechargements.
+describe('Compteur de lectures — le cumul de la journée', () => {
+  beforeEach(() => {
+    oublierLectures();
+    oublierLecturesDuJour();
+  });
+
+  test('les lectures s\'accumulent par origine', () => {
+    noterLecture('OP', 1182, false);
+    noterLecture('OP', 11, false);
+    noterLecture('Journal consulté', 500, false);
+    const { total, totalServeur, lignes } = lecturesDuJour();
+    expect(total).toBe(1693);
+    expect(totalServeur).toBe(1693);
+    // Ce qui coûte vient en tête : c'est là qu'on cherche.
+    expect(lignes[0].source).toBe('OP');
+  });
+
+  // La mémoire locale ne coûte rien : elle ne doit pas gonfler la colonne qui
+  // sert à expliquer la facture.
+  test('ce qui vient de la mémoire ne compte pas comme facturé', () => {
+    noterLecture('OP', 1182, true);
+    const { total, totalServeur } = lecturesDuJour();
+    expect(total).toBe(1182);
+    expect(totalServeur).toBe(0);
+  });
+
+  test('le cumul repart à zéro quand la date change', () => {
+    noterLecture('OP', 100, false);
+    const veille = JSON.parse(window.localStorage.getItem('lectures_du_jour_v1'));
+    window.localStorage.setItem('lectures_du_jour_v1', JSON.stringify({ ...veille, date: '2020-01-01' }));
+    expect(lecturesDuJour().total).toBe(0);
+  });
+
+  // Mode privé, données effacées : l'écran doit s'afficher quand même.
+  test('une mémoire indisponible ne fait rien échouer', () => {
+    const refuse = () => { throw new Error('mode privé'); };
+    const ecrire = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse);
+    const lire = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse);
+    expect(() => noterLecture('OP', 100, false)).not.toThrow();
+    expect(lecturesDuJour()).toMatchObject({ total: 0, lignes: [] });
+    // Le compte de la page, lui, continue de fonctionner.
+    expect(lecturesDeLaSession().total).toBe(100);
+    ecrire.mockRestore();
+    lire.mockRestore();
   });
 });

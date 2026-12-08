@@ -24,6 +24,7 @@ const debutSession = Date.now();
 export const noterLecture = (source, nombre, depuisLeCache = null, modifies = null) => {
   if (!source || !Number.isFinite(nombre)) return;
   lectures.push({ source, nombre, depuisLeCache, modifies, instant: Date.now() });
+  ajouterAuCumul(source, nombre, depuisLeCache);
 };
 
 export const lecturesDeLaSession = () => {
@@ -49,3 +50,59 @@ export const lecturesDeLaSession = () => {
 };
 
 export const oublierLectures = () => { lectures.length = 0; };
+
+// ---------------------------------------------------------------------------
+// LE CUMUL DE LA JOURNÉE
+//
+// Le compte ci-dessus disparaît à chaque rechargement : il décrit une page
+// ouverte, pas une journée de travail. Or le quota, lui, se compte par jour et
+// pour tout le monde. On garde donc un cumul dans la mémoire du navigateur,
+// remis à zéro quand la date change.
+//
+// C'est un cumul PAR POSTE : chacun voit ce que son propre navigateur a
+// demandé. Trois postes, trois cumuls à additionner pour retrouver le relevé
+// de Firebase. Cette mémoire peut être vide ou refusée (navigation privée,
+// données effacées) : chaque accès est protégé, et l'écran s'affiche sans.
+const CLE_JOUR = 'lectures_du_jour_v1';
+
+const aujourdhui = () => new Date().toISOString().slice(0, 10);
+
+const lireCumul = () => {
+  try {
+    const brut = window.localStorage.getItem(CLE_JOUR);
+    const lu = brut ? JSON.parse(brut) : null;
+    if (!lu || lu.date !== aujourdhui()) return { date: aujourdhui(), parSource: {} };
+    return lu;
+  } catch (e) {
+    return { date: aujourdhui(), parSource: {} };
+  }
+};
+
+const ajouterAuCumul = (source, nombre, depuisLeCache) => {
+  try {
+    const cumul = lireCumul();
+    const ligne = cumul.parSource[source] || { documents: 0, duServeur: 0, appels: 0 };
+    ligne.documents += nombre;
+    ligne.appels += 1;
+    if (depuisLeCache === false) ligne.duServeur += nombre;
+    cumul.parSource[source] = ligne;
+    window.localStorage.setItem(CLE_JOUR, JSON.stringify(cumul));
+  } catch (e) { /* mémoire indisponible : seul le compte de la page reste */ }
+};
+
+export const lecturesDuJour = () => {
+  const cumul = lireCumul();
+  const lignes = Object.entries(cumul.parSource)
+    .map(([source, l]) => ({ source, ...l }))
+    .sort((a, b) => b.duServeur - a.duServeur || b.documents - a.documents);
+  return {
+    date: cumul.date,
+    total: lignes.reduce((s, l) => s + l.documents, 0),
+    totalServeur: lignes.reduce((s, l) => s + l.duServeur, 0),
+    lignes,
+  };
+};
+
+export const oublierLecturesDuJour = () => {
+  try { window.localStorage.removeItem(CLE_JOUR); } catch (e) { /* rien à faire */ }
+};

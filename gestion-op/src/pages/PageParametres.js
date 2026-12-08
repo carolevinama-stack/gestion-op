@@ -10,7 +10,7 @@ import { construireLigneExportOp } from '../utils/exportOp';
 import ChoixEmbleme from '../components/ChoixEmbleme';
 import { LOGO_PIF2, ARMOIRIE } from '../utils/logos';
 import PageAdmin from './PageAdmin';
-import { lecturesDeLaSession } from '../utils/compteurLectures';
+import { lecturesDeLaSession, lecturesDuJour, noterLecture } from '../utils/compteurLectures';
 
 // ============================================================
 // PALETTE & ICÔNES
@@ -341,6 +341,7 @@ const TabMaintenance = () => {
       // C'est une lecture complète de la collection, donc une opération
       // lourde : à lancer de temps en temps, pas en boucle.
       const opsSnap = await getDocs(collection(db, 'ops'));
+      noterLecture('Sauvegarde Excel — OP', opsSnap.size, false);
       const tousLesOps = opsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
       // Les mêmes colonnes que l'export de la Liste OP — définition partagée
@@ -385,9 +386,11 @@ const TabMaintenance = () => {
       })));
 
       const usersSnap = await getDocs(collection(db, 'users'));
+      noterLecture('Sauvegarde Excel — utilisateurs', usersSnap.size, false);
       addSheet('Utilisateurs', usersSnap.docs.map(d => d.data()).map(u => ({ 'Nom': u.nom || '', 'Email': u.email || '', 'Rôle': u.role || '', 'Actif': u.actif !== false ? 'Oui' : 'Non' })));
 
       const journalSnap = await getDocs(collection(db, 'journal'));
+      noterLecture('Sauvegarde Excel — journal', journalSnap.size, false);
       addSheet('Journal', journalSnap.docs
         .map(d => d.data())
         .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
@@ -444,6 +447,7 @@ const TabMaintenance = () => {
     setControlant(true);
     try {
       const snap = await getDocs(collection(db, 'ops'));
+      noterLecture('Contrôle des rejets — OP', snap.size, false);
       const tousLesOps = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       const r = controlerRejets(tousLesOps);
 
@@ -503,6 +507,7 @@ const TabMaintenance = () => {
           const comptes = {};
           for (const nom of COLLECTIONS) {
             const snap = await getDocs(collection(db, nom));
+            noterLecture(`Export JSON — ${nom}`, snap.size, false);
             // id + champs, exactement la forme stockée : c'est ce qui
             // permet de tout recréer à l'identique ailleurs.
             donnees[nom] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -677,11 +682,15 @@ const TabMaintenance = () => {
 // mémoire locale ne fonctionne pas — et c'est là qu'il faut chercher.
 const CompteurDeLectures = () => {
   const [mesure, setMesure] = useState(() => lecturesDeLaSession());
+  const [jour, setJour] = useState(() => lecturesDuJour());
 
   // La page ne se redessine pas toute seule quand une lecture a lieu ailleurs :
   // on relit la mesure régulièrement, tant que la carte est affichée.
   useEffect(() => {
-    const minuterie = setInterval(() => setMesure(lecturesDeLaSession()), 2000);
+    const minuterie = setInterval(() => {
+      setMesure(lecturesDeLaSession());
+      setJour(lecturesDuJour());
+    }, 2000);
     return () => clearInterval(minuterie);
   }, []);
 
@@ -732,6 +741,35 @@ const CompteurDeLectures = () => {
           </tbody>
         </table>
       )}
+
+      {/* Le compte ci-dessus disparaît à chaque rechargement. Le quota, lui, se
+          compte par jour : voici donc le cumul de la journée sur CE poste. À
+          additionner entre les postes pour retrouver le relevé de Firebase. */}
+      <div style={{ marginTop: 28, paddingTop: 20, borderTop: `1px solid ${P.border}` }}>
+        <h4 style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 800, color: P.text }}>Cumul de la journée sur ce poste</h4>
+        <p style={{ margin: '0 0 14px', fontSize: 13, color: P.textSec, lineHeight: 1.5 }}>
+          Ce compte-ci survit aux rechargements et repart à zéro chaque jour. Il ne couvre que ce poste :
+          pour comparer au relevé de Firebase, additionnez les trois.
+        </p>
+        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginBottom: 14 }}>
+          <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DEMANDÉS AUJOURD&apos;HUI</div><div style={{ fontSize: 26, fontWeight: 800, color: P.text }}>{jour.total}</div></div>
+          <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DONT DU SERVEUR</div><div style={{ fontSize: 26, fontWeight: 800, color: '#C43E3E' }}>{jour.totalServeur}</div></div>
+        </div>
+        {jour.lignes.length > 0 && (
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <tbody>
+              {jour.lignes.map(l => (
+                <tr key={l.source}>
+                  <td style={cellule}>{l.source}</td>
+                  <td style={{ ...cellule, textAlign: 'right', fontWeight: 700 }}>{l.documents}</td>
+                  <td style={{ ...cellule, textAlign: 'right', color: l.duServeur > 0 ? '#C43E3E' : P.textSec }}>{l.duServeur} du serveur</td>
+                  <td style={{ ...cellule, textAlign: 'right', color: P.textSec }}>{l.appels} fois</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 };

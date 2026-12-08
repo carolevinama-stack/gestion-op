@@ -4,6 +4,7 @@ import { collection, query, orderBy, limit, getDocs } from 'firebase/firestore';
 import { styles } from '../utils/styles';
 import { ACTIONS_JOURNAL, nomUtilisateurJournal } from '../utils/journal';
 import Pagination from '../components/Pagination';
+import { noterLecture } from '../utils/compteurLectures';
 
 const PAGE_SIZE = 50;
 const MAX_ENTREES = 1000; // plafond de lecture, pour limiter le coût Firestore sur un journal qui grossit continuellement
@@ -63,6 +64,7 @@ const PageJournal = () => {
     try {
       const q = query(collection(db, 'journal'), orderBy('date', 'desc'), limit(MAX_ENTREES));
       const snap = await getDocs(q);
+      noterLecture('Journal consulté', snap.size, false);
       setEntrees(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     } catch (e) {
       console.error('Erreur chargement journal:', e);
