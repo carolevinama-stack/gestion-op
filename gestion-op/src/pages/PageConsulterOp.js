@@ -25,6 +25,7 @@ import {
 import { enregistrerJournal, nomUtilisateurJournal, ACTIONS_JOURNAL } from '../utils/journal';
 import { LOGO_PIF2, ARMOIRIE } from '../utils/logos';
 import { buildOpPrintHtml } from '../utils/opPrint';
+import PanneauApercu, { LARGEUR_PANNEAU_APERCU } from '../components/PanneauApercu';
 import { db } from '../firebase';
 import { doc, updateDoc } from 'firebase/firestore'; 
 import MontantInput from '../components/MontantInput';
@@ -168,7 +169,7 @@ const typeColors = { PROVISOIRE: P.gold, DIRECT: '#3B6B8A', DEFINITIF: '#3B6B8A'
 
 // Largeur du panneau d'aperçu. Assez large pour lire le document, assez
 // étroite pour que la fiche reste lisible à côté.
-const LARGEUR_APERCU = 'min(46vw, 760px)';
+const LARGEUR_APERCU = LARGEUR_PANNEAU_APERCU;
 
 const PageConsulterOp = () => {
   const { sources, beneficiaires, budgets, ops, setOps, exerciceActif, exercices, projet, consultOpData, setConsultOpData, setCurrentPage, permissions, userProfile, chargerExerciceOps } = useAppContext();
@@ -180,7 +181,6 @@ const PageConsulterOp = () => {
   const [selectedOp, setSelectedOp] = useState(null);
   const [apercuOuvert, setApercuOuvert] = useState(false);
   const [apercuHtml, setApercuHtml] = useState('');
-  const cadreApercu = useRef(null);
   const [isEditMode, setIsEditMode] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [showDropdown, setShowDropdown] = useState(false);
@@ -556,7 +556,7 @@ const PageConsulterOp = () => {
   // fenêtres surgissantes arrêtent sans rien dire : le bouton ne faisait alors
   // plus rien. Il s'affiche maintenant dans un panneau à droite, et c'est
   // l'impression du navigateur qui est appelée depuis ce panneau.
-  const construireApercu = (op) => buildOpPrintHtml({
+  const construireApercu = (op, { integre = true } = {}) => buildOpPrintHtml({
     selectedOp: op,
     ben: selectedBeneficiaire,
     src: currentSourceObj,
@@ -570,7 +570,7 @@ const PageConsulterOp = () => {
     escapeHtml,
     LOGO_PIF2,
     ARMOIRIE,
-    integre: true,
+    integre,
   });
 
   const handlePrint = () => {
@@ -578,46 +578,6 @@ const PageConsulterOp = () => {
     if (apercuOuvert) { setApercuOuvert(false); return; }
     setApercuHtml(construireApercu(selectedOp));
     setApercuOuvert(true);
-  };
-
-  // Imprimer ce qui est affiché : le cadre porte le même document que la
-  // fenêtre d'impression d'avant, avec ses marges et son format A4 — la
-  // réduction du panneau ne vaut qu'à l'écran.
-  //
-  // Ce bouton est désormais le seul chemin d'impression d'un OP. Si le
-  // navigateur refusait d'imprimer le cadre, on retombe sur l'ancienne
-  // méthode — la fenêtre séparée, avec sa propre barre d'outils — plutôt que
-  // de laisser l'utilisateur sans aucun moyen d'imprimer.
-  const handleImprimerApercu = () => {
-    const cadre = cadreApercu.current;
-    try {
-      if (!cadre || !cadre.contentWindow) throw new Error('cadre indisponible');
-      cadre.contentWindow.focus();
-      cadre.contentWindow.print();
-    } catch (e) {
-      const fenetre = window.open('', '_blank', 'width=900,height=700');
-      if (!fenetre) {
-        showToast('error', 'Impression impossible',
-          "Autorisez les fenêtres surgissantes pour ce site, puis réessayez.");
-        return;
-      }
-      fenetre.document.write(buildOpPrintHtml({
-        selectedOp,
-        ben: selectedBeneficiaire,
-        src: currentSourceObj,
-        projet,
-        exerciceActif,
-        selectedRib,
-        engAnterieurs: getEngagementsAnterieurs(),
-        engActuel: getEngagementActuel(),
-        dotation: getDotation(),
-        formatMontant,
-        escapeHtml,
-        LOGO_PIF2,
-        ARMOIRIE,
-      }));
-      fenetre.document.close();
-    }
   };
 
   // Le panneau suit l'OP consulté : on change d'OP avec les flèches ou la
@@ -650,27 +610,18 @@ const PageConsulterOp = () => {
         .consulterop-form *, .consulterop-form *::before, .consulterop-form *::after { box-sizing: border-box; }
         .consulterop-form input, .consulterop-form select, .consulterop-form textarea { box-sizing: border-box; color: ${P.textBlack}; } 
       `}</style>
-      {/* L'aperçu est rendu dans un cadre isolé : le document porte ses propres
-          styles, qui déborderaient sur l'application s'ils étaient insérés
-          directement dans la page. Le panneau est fixé à droite et la page se
-          resserre d'autant : la fiche reste consultable à côté du document. */}
+      {/* Le document s'affiche à côté de la fiche, et non dans une nouvelle
+          fenêtre que les bloqueurs arrêtent sans rien dire. */}
       {apercuOuvert && selectedOp && (
-        <aside style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: LARGEUR_APERCU, background: '#fff', borderLeft: '1px solid rgba(34,51,0,0.12)', boxShadow: '-6px 0 24px rgba(0,0,0,0.08)', zIndex: 1200, display: 'flex', flexDirection: 'column' }}>
-          <div style={{ padding: '10px 14px', background: P.bgApp, borderBottom: '1px solid rgba(34,51,0,0.12)', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: P.sidebarDark, marginRight: 'auto', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Aperçu – OP {formatNumeroOp(selectedOp.numero)}
-            </div>
-            <button onClick={handleImprimerApercu}
-              style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: accent, color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
-              Imprimer
-            </button>
-            <button onClick={() => setApercuOuvert(false)}
-              style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 13, fontWeight: 700, color: P.labelMuted, whiteSpace: 'nowrap' }}>
-              Fermer
-            </button>
-          </div>
-          <iframe ref={cadreApercu} title="Aperçu de l'ordre de paiement" srcDoc={apercuHtml} style={{ flex: 1, width: '100%', border: 'none' }} />
-        </aside>
+        <PanneauApercu
+          titre={`Aperçu – OP ${formatNumeroOp(selectedOp.numero)}`}
+          titreCadre="Aperçu de l'ordre de paiement"
+          html={apercuHtml}
+          htmlSecours={construireApercu(selectedOp, { integre: false })}
+          couleurBouton={accent}
+          onFermer={() => setApercuOuvert(false)}
+          onErreur={(message) => showToast('error', 'Impression impossible', message)}
+        />
       )}
 
       {toasts.map(t => (

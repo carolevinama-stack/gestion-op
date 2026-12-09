@@ -531,3 +531,50 @@ describe('Circuit AC — retirer un OP à la corbeille', () => {
     expect(op).not.toHaveProperty('statut');
   });
 });
+
+// Le bordereau s'ouvrait dans une nouvelle fenêtre. Les bloqueurs de fenêtres
+// surgissantes l'arrêtent SANS RIEN DIRE : le bouton paraissait mort, et rien
+// n'indiquait pourquoi. Le document s'affiche maintenant dans la page même.
+describe('Circuit AC — l\'aperçu du bordereau', () => {
+  const apercu = () => screen.queryByTitle('Aperçu du bordereau');
+
+  const ouvrirApercu = async () => {
+    await allerA('Bordereaux');
+    await userEvent.click(screen.getAllByTitle('Imprimer')[0]);
+  };
+
+  test('le bordereau s\'affiche dans la page, sans ouvrir de fenêtre', async () => {
+    const ouvrirFenetre = jest.spyOn(window, 'open').mockImplementation(() => null);
+    render(<PageCircuitAC />);
+    await ouvrirApercu();
+    expect(apercu()).toBeInTheDocument();
+    expect(ouvrirFenetre).not.toHaveBeenCalled();
+    ouvrirFenetre.mockRestore();
+  });
+
+  test('l\'impression est proposée depuis le panneau', async () => {
+    render(<PageCircuitAC />);
+    await ouvrirApercu();
+    expect(screen.getByText('Imprimer')).toBeInTheDocument();
+  });
+
+  test('le panneau se referme', async () => {
+    render(<PageCircuitAC />);
+    await ouvrirApercu();
+    await userEvent.click(screen.getByText('Fermer'));
+    expect(apercu()).not.toBeInTheDocument();
+  });
+
+  // Ce bouton devient le seul chemin d'impression : s'il échouait, plus rien
+  // ne permettrait d'imprimer un bordereau.
+  test('si le cadre refuse d\'imprimer, la fenêtre séparée prend le relais', async () => {
+    const fausseFenetre = { document: { write: jest.fn(), close: jest.fn() } };
+    const ouvrirFenetre = jest.spyOn(window, 'open').mockImplementation(() => fausseFenetre);
+    render(<PageCircuitAC />);
+    await ouvrirApercu();
+    apercu().contentWindow.print = () => { throw new Error('impression refusée'); };
+    await userEvent.click(screen.getByText('Imprimer'));
+    expect(fausseFenetre.document.write).toHaveBeenCalled();
+    ouvrirFenetre.mockRestore();
+  });
+});

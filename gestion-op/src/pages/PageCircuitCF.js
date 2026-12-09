@@ -13,6 +13,7 @@ import { enregistrerJournal, nomUtilisateurJournal, ACTIONS_JOURNAL } from '../u
 import { misesAJourReintroduction } from '../utils/differes';
 import Pagination from '../components/Pagination';
 import { lireOpsParIds } from '../utils/lireOps';
+import PanneauApercu, { LARGEUR_PANNEAU_APERCU } from '../components/PanneauApercu';
 
 // ============================================================
 // ICÔNES
@@ -540,10 +541,20 @@ const PageCircuitCF = () => {
     });
   };
 
-const handlePrintBordereau = (bt) => {
-  const html = buildBordereauPrintHtml({ bt, ops, getBen, projet, montantEnLettres, escapeHtml, LOGO_PIF2, ARMOIRIE, type: 'CF' });
-  const w = window.open('','_blank','width=1100,height=700'); w.document.write(html); w.document.close();
-};
+  // Le bordereau s'ouvrait dans une nouvelle fenêtre, que les bloqueurs de
+  // fenêtres surgissantes arrêtent sans rien dire : le bouton ne faisait alors
+  // plus rien. Il s'affiche maintenant dans un panneau à droite, d'où
+  // l'impression est lancée.
+  const handlePrintBordereau = (bt) => {
+    if (apercuBT && apercuBT.id === bt.id) { setApercuBT(null); return; }
+    setApercuBT({
+      id: bt.id,
+      numero: bt.numero,
+      html: buildBordereauPrintHtml({ bt, ops, getBen, projet, montantEnLettres, escapeHtml, LOGO_PIF2, ARMOIRIE, type: 'CF' }),
+    });
+  };
+
+  const [apercuBT, setApercuBT] = useState(null);
 
   const iS = {...styles.input, marginBottom: 0, width: '100%'};
   const thS = {...styles.th, fontSize: 11, fontWeight: 700, color: P.textSec, textTransform: 'uppercase', letterSpacing: .5, background: '#FAFAF8'};
@@ -700,7 +711,19 @@ const handlePrintBordereau = (bt) => {
     </div>}
   </div>;
 
-  return <div>
+  return <div style={{ paddingRight: apercuBT ? LARGEUR_PANNEAU_APERCU : 0, transition: 'padding-right 0.2s' }}>
+    {/* Le bordereau s'affiche à côté de la liste, et non dans une nouvelle
+        fenêtre que les bloqueurs arrêtent sans rien dire. */}
+    {apercuBT && (
+      <PanneauApercu
+        titre={`Aperçu – Bordereau ${apercuBT.numero || ''}`}
+        titreCadre="Aperçu du bordereau"
+        html={apercuBT.html}
+        couleurBouton={P.greenDark}
+        onFermer={() => setApercuBT(null)}
+        onErreur={(message) => notify('error', 'Impression impossible', message)}
+      />
+    )}
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
       <h1 style={{fontSize:22,fontWeight:700,color:P.greenDark,margin:0}}>Contrôle Financier (CF)</h1>
     </div>

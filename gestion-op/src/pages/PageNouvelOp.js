@@ -17,6 +17,7 @@ import {
 } from '../utils/opCalculs';
 import { enregistrerJournal, nomUtilisateurJournal, ACTIONS_JOURNAL } from '../utils/journal';
 import { buildOpPrintHtml } from '../utils/opPrint';
+import PanneauApercu, { LARGEUR_PANNEAU_APERCU } from '../components/PanneauApercu';
 import { ARMOIRIE, LOGO_PIF2 } from '../utils/logos';
 import { messageErreur } from '../utils/erreursFirebase';
 import { db } from '../firebase';
@@ -154,7 +155,7 @@ const typeColors = { PROVISOIRE: '#ff9800', DIRECT: '#D4722A', DEFINITIF: '#D472
 
 // Largeur du panneau d'aperçu. Assez large pour lire le document, assez
 // étroite pour que le formulaire reste confortable à côté.
-const LARGEUR_APERCU = 'min(46vw, 760px)';
+const LARGEUR_APERCU = LARGEUR_PANNEAU_APERCU;
 
 const PageNouvelOp = () => {
   const { sources, beneficiaires, budgets, ops, exercices, exerciceActif, projet, consultOpData, setConsultOpData, setCurrentPage, userProfile } = useAppContext();
@@ -606,21 +607,21 @@ const PageNouvelOp = () => {
         .nouvelop-form input, .nouvelop-form select, .nouvelop-form textarea { box-sizing: border-box; color: #000000; }
       `}</style>
       
-      {/* L'aperçu est rendu dans un cadre isolé : le document imprimé porte ses
-          propres styles, qui déborderaient sur l'application s'ils étaient
-          insérés directement dans la page. Le panneau est fixé à droite et la
-          page se resserre d'autant : le formulaire reste utilisable pendant que
-          le document se met à jour, à côté. */}
+      {/* L'aperçu s'affiche à côté du formulaire, qui reste utilisable pendant
+          que le document se met à jour. Pas de bouton Imprimer : l'OP n'est pas
+          encore enregistré et son numéro est provisoire. */}
       {apercuOuvert && (
-        <aside style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: LARGEUR_APERCU, background: '#fff', borderLeft: '1px solid #e0e0e0', boxShadow: '-6px 0 24px rgba(0,0,0,0.08)', zIndex: 1200, display: 'flex', flexDirection: 'column' }}>
-          <div style={{ padding: '12px 16px', background: '#FFF8E1', borderBottom: '1px solid #E8B931', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-            <div style={{ fontSize: 12, color: '#8a6d00', lineHeight: 1.45 }}>
-              <b>Aperçu avant enregistrement.</b> Le numéro affiché est provisoire : le numéro définitif est attribué à l'enregistrement.
-            </div>
-            <button onClick={() => setApercuOuvert(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 13, fontWeight: 700, color: '#8a6d00', whiteSpace: 'nowrap' }}>Fermer</button>
-          </div>
-          <iframe title="Aperçu de l'ordre de paiement" srcDoc={apercuHtml} style={{ flex: 1, width: '100%', border: 'none' }} />
-        </aside>
+        <PanneauApercu
+          titreCadre="Aperçu de l'ordre de paiement"
+          html={apercuHtml}
+          avecImpression={false}
+          onFermer={() => setApercuOuvert(false)}
+          bandeau={(
+            <span style={{ fontWeight: 400, color: '#8a6d00' }}>
+              <b>Aperçu avant enregistrement.</b> Le numéro affiché est provisoire : le numéro définitif est attribué à l&apos;enregistrement.
+            </span>
+          )}
+        />
       )}
 
       <ModalMessage data={modal} onClose={() => setModal(null)} />

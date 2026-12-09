@@ -11,6 +11,7 @@ import { P, Badge, Empty, STab, IBtn, ActionBtn, Modal, ModalAlert, formatDate, 
 import { enregistrerJournal, nomUtilisateurJournal, ACTIONS_JOURNAL } from '../utils/journal';
 import { misesAJourReintroduction } from '../utils/differes';
 import Pagination from '../components/Pagination';
+import PanneauApercu, { LARGEUR_PANNEAU_APERCU } from '../components/PanneauApercu';
 
 // ============================================================
 // ICÔNES
@@ -637,10 +638,20 @@ if(isNaN(m) || m === 0) { notify("error", "Erreur", "Veuillez saisir un montant 
     });
   };
 
+  // Le bordereau s'ouvrait dans une nouvelle fenêtre, que les bloqueurs de
+  // fenêtres surgissantes arrêtent sans rien dire : le bouton ne faisait alors
+  // plus rien. Il s'affiche maintenant dans un panneau à droite, d'où
+  // l'impression est lancée.
   const handlePrintBordereau = (bt) => {
-    const html = buildBordereauPrintHtml({ bt, ops, getBen, projet, montantEnLettres, escapeHtml, LOGO_PIF2, ARMOIRIE, type: 'AC' });
-    const w = window.open('','_blank','width=1100,height=700'); w.document.write(html); w.document.close();
+    if (apercuBT && apercuBT.id === bt.id) { setApercuBT(null); return; }
+    setApercuBT({
+      id: bt.id,
+      numero: bt.numero,
+      html: buildBordereauPrintHtml({ bt, ops, getBen, projet, montantEnLettres, escapeHtml, LOGO_PIF2, ARMOIRIE, type: 'AC' }),
+    });
   };
+
+  const [apercuBT, setApercuBT] = useState(null);
 
   const iS = {...styles.input, marginBottom: 0, width: '100%'};
   const thS = {...styles.th, fontSize: 11, fontWeight: 700, color: P.textSec, textTransform: 'uppercase', letterSpacing: .5, background: '#FAFAF8'};
@@ -795,7 +806,19 @@ if(isNaN(m) || m === 0) { notify("error", "Erreur", "Veuillez saisir un montant 
     </div>}
   </div>;
 
-  return <div>
+  return <div style={{ paddingRight: apercuBT ? LARGEUR_PANNEAU_APERCU : 0, transition: 'padding-right 0.2s' }}>
+    {/* Le bordereau s'affiche à côté de la liste, et non dans une nouvelle
+        fenêtre que les bloqueurs arrêtent sans rien dire. */}
+    {apercuBT && (
+      <PanneauApercu
+        titre={`Aperçu – Bordereau ${apercuBT.numero || ''}`}
+        titreCadre="Aperçu du bordereau"
+        html={apercuBT.html}
+        couleurBouton={P.greenDark}
+        onFermer={() => setApercuBT(null)}
+        onErreur={(message) => notify('error', 'Impression impossible', message)}
+      />
+    )}
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
       <h1 style={{fontSize:22,fontWeight:700,color:P.orange,margin:0}}>Agent Comptable (AC)</h1>
       {/* BOUTON ACTUALISER (Avec fonction de réparation AC) */}
