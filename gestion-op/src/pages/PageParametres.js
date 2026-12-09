@@ -13,6 +13,7 @@ import { construireLigneExportOp } from '../utils/exportOp';
 import ChoixEmbleme from '../components/ChoixEmbleme';
 import { LOGO_PIF2, ARMOIRIE } from '../utils/logos';
 import PageAdmin from './PageAdmin';
+import { lecturesDeLaSession, lecturesDuJour, noterLecture } from '../utils/compteurLectures';
 
 // ============================================================
 // PALETTE & ICÔNES
@@ -343,6 +344,7 @@ const TabMaintenance = () => {
       // C'est une lecture complète de la collection, donc une opération
       // lourde : à lancer de temps en temps, pas en boucle.
       const opsSnap = await getDocs(collection(db, 'ops'));
+      noterLecture('Sauvegarde Excel — OP', opsSnap.size, false);
       const tousLesOps = opsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
       // Les mêmes colonnes que l'export de la Liste OP — définition partagée
@@ -387,9 +389,11 @@ const TabMaintenance = () => {
       })));
 
       const usersSnap = await getDocs(collection(db, 'users'));
+      noterLecture('Sauvegarde Excel — utilisateurs', usersSnap.size, false);
       addSheet('Utilisateurs', usersSnap.docs.map(d => d.data()).map(u => ({ 'Nom': u.nom || '', 'Email': u.email || '', 'Rôle': u.role || '', 'Actif': u.actif !== false ? 'Oui' : 'Non' })));
 
       const journalSnap = await getDocs(collection(db, 'journal'));
+      noterLecture('Sauvegarde Excel — journal', journalSnap.size, false);
       addSheet('Journal', journalSnap.docs
         .map(d => d.data())
         .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
@@ -446,6 +450,7 @@ const TabMaintenance = () => {
     setControlant(true);
     try {
       const snap = await getDocs(collection(db, 'ops'));
+      noterLecture('Contrôle des rejets — OP', snap.size, false);
       const tousLesOps = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       const r = controlerRejets(tousLesOps);
 
@@ -505,6 +510,7 @@ const TabMaintenance = () => {
           const comptes = {};
           for (const nom of COLLECTIONS) {
             const snap = await getDocs(collection(db, nom));
+            noterLecture(`Export JSON — ${nom}`, snap.size, false);
             // id + champs, exactement la forme stockée : c'est ce qui
             // permet de tout recréer à l'identique ailleurs.
             donnees[nom] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -656,7 +662,117 @@ const TabMaintenance = () => {
         </div>
       </div>
 
+      {/* Mesure, pas réparation : cette carte ne lit ni n'écrit la base. Elle
+          montre ce que l'application a déjà lu depuis l'ouverture de la page.
+          C'est le seul moyen de savoir d'où vient la consommation du quota :
+          rien à l'écran ne distingue une lecture économe d'une lecture
+          ruineuse. */}
+      <CompteurDeLectures />
+
       {saving && <div style={{ marginTop: 24, textAlign: 'center', color: P.gold, fontWeight: 700 }}>Synchronisation en cours...</div>}
+    </div>
+  );
+};
+
+// ==================== CE QUE L'APPLICATION A LU ====================
+// Firestore facture chaque document lu et s'arrête à 50 000 par jour sur le
+// forfait gratuit. Cette carte dit combien l'application en a lu depuis
+// l'ouverture de la page, et d'où ils viennent.
+//
+// La colonne « serveur / mémoire » est celle qui compte : seuls les documents
+// venus du SERVEUR sont facturés. Ceux qui viennent de la mémoire locale du
+// navigateur sont gratuits. Si tout arrive du serveur à chaque ouverture, la
+// mémoire locale ne fonctionne pas — et c'est là qu'il faut chercher.
+const CompteurDeLectures = () => {
+  const [mesure, setMesure] = useState(() => lecturesDeLaSession());
+  const [jour, setJour] = useState(() => lecturesDuJour());
+
+  // La page ne se redessine pas toute seule quand une lecture a lieu ailleurs :
+  // on relit la mesure régulièrement, tant que la carte est affichée.
+  useEffect(() => {
+    const minuterie = setInterval(() => {
+      setMesure(lecturesDeLaSession());
+      setJour(lecturesDuJour());
+    }, 2000);
+    return () => clearInterval(minuterie);
+  }, []);
+
+  const cellule = { padding: '8px 10px', fontSize: 13, borderBottom: `1px solid ${P.border}` };
+
+  return (
+    <div style={{ marginTop: 32, padding: 24, border: `1px solid ${P.border}`, borderRadius: 16, background: '#fff' }}>
+      <h3 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 800, color: P.text }}>Ce que l&apos;application a lu depuis l&apos;ouverture de cette page</h3>
+      <p style={{ margin: '0 0 16px', fontSize: 13, color: P.textSec, lineHeight: 1.5 }}>
+        Rien n&apos;est lu ni écrit par ce tableau : il compte ce que les autres écrans ont déjà demandé.
+        Seuls les documents venus du <b>serveur</b> sont facturés ; ceux qui viennent de la <b>mémoire du navigateur</b> sont gratuits.
+        Le compte repart à zéro à chaque rechargement de l&apos;application.
+      </p>
+
+      <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginBottom: 16 }}>
+        <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DOCUMENTS LUS</div><div style={{ fontSize: 26, fontWeight: 800, color: P.text }}>{mesure.total}</div></div>
+        <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DONT FACTURÉS (SERVEUR)</div><div style={{ fontSize: 26, fontWeight: 800, color: '#C43E3E' }}>{mesure.totalServeur}</div></div>
+        <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DONT GRATUITS (MÉMOIRE)</div><div style={{ fontSize: 26, fontWeight: 800, color: '#2E7D32' }}>{mesure.totalCache}</div></div>
+        <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DONT RÉELLEMENT CHANGÉS</div><div style={{ fontSize: 26, fontWeight: 800, color: P.text }}>{mesure.totalModifies}</div></div>
+        <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DEPUIS</div><div style={{ fontSize: 26, fontWeight: 800, color: P.text }}>{mesure.minutes} min</div></div>
+      </div>
+
+      {mesure.lignes.length === 0 ? (
+        <div style={{ fontSize: 13, color: P.textSec }}>Aucune lecture enregistrée pour l&apos;instant.</div>
+      ) : (
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr style={{ textAlign: 'left' }}>
+              <th style={{ ...cellule, fontWeight: 700 }}>Origine</th>
+              <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>Documents</th>
+              <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>Du serveur</th>
+              <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>De la mémoire</th>
+              <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>Changés</th>
+              <th style={{ ...cellule, fontWeight: 700, textAlign: 'right' }}>Fois</th>
+            </tr>
+          </thead>
+          <tbody>
+            {mesure.lignes.map(l => (
+              <tr key={l.source}>
+                <td style={cellule}>{l.source}</td>
+                <td style={{ ...cellule, textAlign: 'right', fontWeight: 700 }}>{l.documents}</td>
+                <td style={{ ...cellule, textAlign: 'right', color: l.duServeur > 0 ? '#C43E3E' : P.textSec }}>{l.duServeur}</td>
+                <td style={{ ...cellule, textAlign: 'right', color: l.duCache > 0 ? '#2E7D32' : P.textSec }}>{l.duCache}</td>
+                <td style={{ ...cellule, textAlign: 'right', fontWeight: 700 }}>{l.modifies}</td>
+                <td style={{ ...cellule, textAlign: 'right', color: P.textSec }}>{l.appels}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {/* Le compte ci-dessus disparaît à chaque rechargement. Le quota, lui, se
+          compte par jour : voici donc le cumul de la journée sur CE poste. À
+          additionner entre les postes pour retrouver le relevé de Firebase. */}
+      <div style={{ marginTop: 28, paddingTop: 20, borderTop: `1px solid ${P.border}` }}>
+        <h4 style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 800, color: P.text }}>Cumul de la journée sur ce poste</h4>
+        <p style={{ margin: '0 0 14px', fontSize: 13, color: P.textSec, lineHeight: 1.5 }}>
+          Ce compte-ci survit aux rechargements et repart à zéro chaque jour. Il ne couvre que ce poste :
+          pour comparer au relevé de Firebase, additionnez les trois.
+        </p>
+        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginBottom: 14 }}>
+          <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DEMANDÉS AUJOURD&apos;HUI</div><div style={{ fontSize: 26, fontWeight: 800, color: P.text }}>{jour.total}</div></div>
+          <div><div style={{ fontSize: 11, color: P.textSec, fontWeight: 700 }}>DONT DU SERVEUR</div><div style={{ fontSize: 26, fontWeight: 800, color: '#C43E3E' }}>{jour.totalServeur}</div></div>
+        </div>
+        {jour.lignes.length > 0 && (
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <tbody>
+              {jour.lignes.map(l => (
+                <tr key={l.source}>
+                  <td style={cellule}>{l.source}</td>
+                  <td style={{ ...cellule, textAlign: 'right', fontWeight: 700 }}>{l.documents}</td>
+                  <td style={{ ...cellule, textAlign: 'right', color: l.duServeur > 0 ? '#C43E3E' : P.textSec }}>{l.duServeur} du serveur</td>
+                  <td style={{ ...cellule, textAlign: 'right', color: P.textSec }}>{l.appels} fois</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 };

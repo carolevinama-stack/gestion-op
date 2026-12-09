@@ -622,3 +622,25 @@ describe('Identité de la structure — réglable depuis l\'écran', () => {
     expect(screen.getByText(/moins de 5 Mo/)).toBeInTheDocument();
   });
 });
+
+// Le quota de lectures a été dépassé trois fois, et rien dans l'application ne
+// disait d'où venait la consommation. Cette carte la montre. Elle ne lit ni
+// n'écrit la base : elle rapporte ce que les autres écrans ont déjà demandé.
+describe('Maintenance — ce que l\'application a lu', () => {
+  test('la carte ne lit rien en base pour s\'afficher', async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    expect(screen.getByText(/Ce que l'application a lu/)).toBeInTheDocument();
+    expect(mockFichierEcrit).toBeNull();
+  });
+
+  // La colonne qui décide : Firestore ne facture que le serveur.
+  test('le facturé et le gratuit sont distingués à l\'écran', async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    expect(screen.getByText(/DONT FACTURÉS/)).toBeInTheDocument();
+    expect(screen.getByText(/DONT GRATUITS/)).toBeInTheDocument();
+  });
+});

@@ -271,6 +271,17 @@ await verifier('un lot à cheval sur deux tables est validé ensemble', async ()
   await nettoyage.commit();
 });
 
+await verifier("la mémoire locale répond « rien », et non une erreur", async () => {
+  // Firestore garde une copie locale des documents dans le navigateur ;
+  // PostgreSQL n'a pas d'équivalent et n'en a pas besoin, puisque Supabase ne
+  // facture pas les lectures. L'interprète doit répondre « rien en mémoire »
+  // pour que l'application retombe d'elle-même sur le chargement complet. Une
+  // erreur ferait échouer le démarrage.
+  const snap = await bd.getDocsFromCache(bd.collection(bd.db, 'ops'));
+  egal(snap.docs.length, 0, 'aucun document en mémoire');
+  egal(snap.empty, true, 'la réponse se dit vide');
+});
+
 await verifier('la lecture par identifiants ne ramène que les OP demandés', async () => {
   // Ouvrir un bordereau lit exactement ses OP, par leur identifiant, au lieu
   // de parcourir toute la source : c'est ce qui a mis fin au troisième

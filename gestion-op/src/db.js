@@ -220,6 +220,16 @@ export const getDocs = async (cible) => {
   return unSnapshot(data || []);
 };
 
+// Firestore garde une copie locale des documents dans le navigateur, et
+// l'application s'en sert pour ne pas retélécharger tous les OP à chaque
+// ouverture. PostgreSQL n'a pas d'équivalent, et n'en a pas besoin : Supabase
+// ne facture pas les lectures.
+//
+// On répond donc « rien en mémoire », ce qui est exact. L'appelant retombe de
+// lui-même sur le chargement complet — le comportement de cette branche
+// jusqu'ici. Une erreur, elle, remplirait la console à chaque ouverture.
+export const getDocsFromCache = async () => unSnapshot([]);
+
 export const getDoc = async (ref) => {
   const { data, error } = await supabase
     .from(nomTable(ref.nom))

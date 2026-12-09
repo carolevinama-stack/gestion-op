@@ -2,11 +2,13 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 // Base de données et authentification : les interprètes src/db.js et
 // src/auth.js exposent les mêmes noms que firebase, au-dessus de Supabase.
 import {
-  db, collection, doc, getDocs, getDoc, query, orderBy, onSnapshot, where, or,
+  db, collection, doc, getDocs, getDoc, query, orderBy, onSnapshot, where, or, getDocsFromCache,
 } from '../db';
 import { auth, signOut } from '../auth';
 import { trierLignesParCode } from '../utils/lignesBudgetaires';
 import { retenirIdentite } from '../utils/identiteCache';
+import { noterLecture } from '../utils/compteurLectures';
+import { dansLaPortee, depuisQuand, fusionner } from './synchroOps';
 
 // Statuts "non clos" : un OP dans un de ces statuts est encore quelque part dans un
 // circuit de validation et doit rester chargé en permanence, quel que soit l'exercice.
@@ -103,6 +105,7 @@ export function AppProvider({ user, children }) {
     exercicesChargeesRef.current.add(exerciceId);
     try {
       const snap = await getDocs(query(collection(db, 'ops'), where('exerciceId', '==', exerciceId)));
+      noterLecture("OP d'un exercice antérieur", snap.size, false);
       setOpsHistorique(prev => [...prev, ...snap.docs.map(d => ({ id: d.id, ...d.data() }))]);
     } catch (e) {
       exercicesChargeesRef.current.delete(exerciceId);
@@ -129,6 +132,7 @@ export function AppProvider({ user, children }) {
     exercicesChargeesBTRef.current.add(exerciceId);
     try {
       const snap = await getDocs(query(collection(db, 'bordereaux'), where('exerciceId', '==', exerciceId)));
+      noterLecture("Bordereaux d'un exercice antérieur", snap.size, false);
       setBordereauxHistorique(prev => [...prev, ...snap.docs.map(d => ({ id: d.id, ...d.data() }))]);
     } catch (e) {
       exercicesChargeesBTRef.current.delete(exerciceId);
@@ -212,6 +216,7 @@ export function AppProvider({ user, children }) {
     const ecouterCollectionStable = (requete, appliquer, libelle) => new Promise((resoudre) => {
       let premiereReponse = true;
       const arreter = onSnapshot(requete, (snapshot) => {
+        noterLecture(libelle, snapshot.size, snapshot.metadata.fromCache, snapshot.docChanges().length);
         appliquer(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
         if (premiereReponse) { premiereReponse = false; resoudre(); }
       }, (erreur) => {
@@ -242,6 +247,14 @@ export function AppProvider({ user, children }) {
           // le nom et le logo pour qu'il affiche la bonne structure.
           retenirIdentite(projetDoc.data());
         }
+        // Ces quatre lectures passent toujours par le serveur : getDocs ne
+        // consulte pas la mémoire locale. Petites, mais payées à chaque
+        // ouverture de l'application.
+        noterLecture('Paramètres du projet', projetDoc.exists() ? 1 : 0, false);
+        noterLecture('Sources de financement', sourcesSnap.size, false);
+        noterLecture('Exercices', exercicesSnap.size, false);
+        noterLecture('Budgets', budgetsSnap.size, false);
+
         setSources(sourcesSnap.docs.map(d => ({ id: d.id, ...d.data() })));
         setExercices(exercicesSnap.docs.map(d => ({ id: d.id, ...d.data() })));
         setBudgets(budgetsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
@@ -278,8 +291,46 @@ export function AppProvider({ user, children }) {
               where('importAnterieur', '==', true)
             ))
           : query(collection(db, 'ops'), where('statut', 'in', STATUTS_NON_CLOS));
-        unsubOps = onSnapshot(opsQuery, (snapshot) => {
-          setOpsLive(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+        // SYNCHRONISATION INCRÉMENTALE DES OP.
+        //
+        // Cette écoute renvoyait l'intégralité des OP à chaque ouverture de
+        // l'application — 2 174 documents, dix-sept fois par jour et par poste.
+        // La mémoire locale rendait l'affichage instantané mais ne réduisait
+        // pas la facture : le serveur renvoyait tout, à chaque fois. C'est la
+        // cause des dépassements de quota, mesurée et non plus supposée.
+        //
+        // On lit donc la liste complète dans la mémoire locale, qui ne coûte
+        // rien, puis on ne demande au serveur que les OP modifiés depuis. Si la
+        // mémoire est vide, trop ancienne ou illisible, on retombe sur le
+        // chargement complet : mieux vaut payer une fois que travailler sur une
+        // liste incomplète.
+        const estDansLaPortee = dansLaPortee({ exerciceActifId: activeExerciceId, statutsNonClos: STATUTS_NON_CLOS });
+
+        let opsEnMemoire = [];
+        try {
+          const enCache = await getDocsFromCache(opsQuery);
+          opsEnMemoire = enCache.docs.map(d => ({ id: d.id, ...d.data() }));
+          noterLecture('OP (mémoire locale)', opsEnMemoire.length, true, 0);
+        } catch (e) {
+          // Mémoire locale indisponible ou requête qu'elle ne sait pas servir :
+          // on repart d'un chargement complet, sans rien casser.
+          console.warn('Mémoire locale des OP indisponible, chargement complet :', e?.code || e);
+          opsEnMemoire = [];
+        }
+        if (opsEnMemoire.length) setOpsLive(opsEnMemoire);
+
+        const depuis = depuisQuand(opsEnMemoire);
+        const suiviOps = depuis
+          ? query(collection(db, 'ops'), where('updatedAt', '>=', depuis))
+          : opsQuery;
+
+        unsubOps = onSnapshot(suiviOps, (snapshot) => {
+          noterLecture(
+            depuis ? 'OP (modifications depuis la dernière fois)' : 'OP (chargement complet)',
+            snapshot.size, snapshot.metadata.fromCache, snapshot.docChanges().length,
+          );
+          const recus = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+          setOpsLive(prev => fusionner(prev.length ? prev : opsEnMemoire, recus, estDansLaPortee));
         }, (error) => {
           console.error('Erreur écoute temps réel OPs:', error);
           window.alert("Impossible de recevoir les mises à jour des ordres de paiement en temps réel (session expirée ou permissions insuffisantes). Veuillez recharger la page.");
@@ -292,6 +343,7 @@ export function AppProvider({ user, children }) {
           ? query(collection(db, 'bordereaux'), where('exerciceId', '==', activeExerciceId))
           : query(collection(db, 'bordereaux'));
         unsubBordereaux = onSnapshot(btQuery, (snapshot) => {
+          noterLecture('Bordereaux (écoute temps réel)', snapshot.size, snapshot.metadata.fromCache, snapshot.docChanges().length);
           console.log(`AppContext: Mise à jour reçue pour Bordereaux (${snapshot.size})`);
           setBordereauxLive(snapshot.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
         }, (error) => {
