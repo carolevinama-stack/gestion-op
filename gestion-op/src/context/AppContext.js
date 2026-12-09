@@ -1,12 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { db, auth } from '../firebase';
 import {
-  collection, doc, getDocs, getDoc, query, orderBy, onSnapshot, where, or
-} from 'firebase/firestore';
+  collection, doc, getDocs, getDoc, query, orderBy, onSnapshot, where, or, getDocsFromCache } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
 import { trierLignesParCode } from '../utils/lignesBudgetaires';
 import { retenirIdentite } from '../utils/identiteCache';
 import { noterLecture } from '../utils/compteurLectures';
+import { dansLaPortee, depuisQuand, fusionner } from './synchroOps';
 
 // Statuts "non clos" : un OP dans un de ces statuts est encore quelque part dans un
 // circuit de validation et doit rester chargé en permanence, quel que soit l'exercice.
@@ -289,9 +289,46 @@ export function AppProvider({ user, children }) {
               where('importAnterieur', '==', true)
             ))
           : query(collection(db, 'ops'), where('statut', 'in', STATUTS_NON_CLOS));
-        unsubOps = onSnapshot(opsQuery, (snapshot) => {
-          noterLecture('OP (écoute temps réel)', snapshot.size, snapshot.metadata.fromCache, snapshot.docChanges().length);
-          setOpsLive(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+        // SYNCHRONISATION INCRÉMENTALE DES OP.
+        //
+        // Cette écoute renvoyait l'intégralité des OP à chaque ouverture de
+        // l'application — 2 174 documents, dix-sept fois par jour et par poste.
+        // La mémoire locale rendait l'affichage instantané mais ne réduisait
+        // pas la facture : le serveur renvoyait tout, à chaque fois. C'est la
+        // cause des dépassements de quota, mesurée et non plus supposée.
+        //
+        // On lit donc la liste complète dans la mémoire locale, qui ne coûte
+        // rien, puis on ne demande au serveur que les OP modifiés depuis. Si la
+        // mémoire est vide, trop ancienne ou illisible, on retombe sur le
+        // chargement complet : mieux vaut payer une fois que travailler sur une
+        // liste incomplète.
+        const estDansLaPortee = dansLaPortee({ exerciceActifId: activeExerciceId, statutsNonClos: STATUTS_NON_CLOS });
+
+        let opsEnMemoire = [];
+        try {
+          const enCache = await getDocsFromCache(opsQuery);
+          opsEnMemoire = enCache.docs.map(d => ({ id: d.id, ...d.data() }));
+          noterLecture('OP (mémoire locale)', opsEnMemoire.length, true, 0);
+        } catch (e) {
+          // Mémoire locale indisponible ou requête qu'elle ne sait pas servir :
+          // on repart d'un chargement complet, sans rien casser.
+          console.warn('Mémoire locale des OP indisponible, chargement complet :', e?.code || e);
+          opsEnMemoire = [];
+        }
+        if (opsEnMemoire.length) setOpsLive(opsEnMemoire);
+
+        const depuis = depuisQuand(opsEnMemoire);
+        const suiviOps = depuis
+          ? query(collection(db, 'ops'), where('updatedAt', '>=', depuis))
+          : opsQuery;
+
+        unsubOps = onSnapshot(suiviOps, (snapshot) => {
+          noterLecture(
+            depuis ? 'OP (modifications depuis la dernière fois)' : 'OP (chargement complet)',
+            snapshot.size, snapshot.metadata.fromCache, snapshot.docChanges().length,
+          );
+          const recus = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+          setOpsLive(prev => fusionner(prev.length ? prev : opsEnMemoire, recus, estDansLaPortee));
         }, (error) => {
           console.error('Erreur écoute temps réel OPs:', error);
           window.alert("Impossible de recevoir les mises à jour des ordres de paiement en temps réel (session expirée ou permissions insuffisantes). Veuillez recharger la page.");
