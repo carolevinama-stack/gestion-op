@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEstMobile } from '../hooks/useEcran';
 
 const PRIMARY = '#1B6B2E';
 const PRIMARY_DARK = '#155A25';
@@ -102,12 +103,23 @@ const Sidebar = () => {
   const { currentPage, setCurrentPage, projet, exerciceActif, user, handleLogout, userProfile, canAccessPage } = useAppContext();
   const [collapsed, setCollapsed] = useState(false);
   const [openGroups, setOpenGroups] = useState({}); // Initialisé vide
-  
-  const w = collapsed ? COLLAPSED : EXPANDED;
+  const mobile = useEstMobile();
+  // Sur un téléphone, le menu ne partage pas la largeur avec le contenu : il
+  // se range hors de l'écran et se fait appeler par le bouton en haut à
+  // gauche. Les 240 px qu'il occupait ne laissaient presque rien aux pages.
+  const [menuOuvert, setMenuOuvert] = useState(false);
 
-  useEffect(() => { 
-    document.documentElement.style.setProperty('--sidebar-w', w + 'px'); 
-  }, [w]);
+  const w = mobile ? EXPANDED : (collapsed ? COLLAPSED : EXPANDED);
+
+  useEffect(() => {
+    // Sur téléphone le contenu occupe toute la largeur : le menu passe
+    // par-dessus quand on l'ouvre, il ne pousse rien.
+    document.documentElement.style.setProperty('--sidebar-w', (mobile ? 0 : w) + 'px');
+  }, [w, mobile]);
+
+  // Changer de page referme le menu : sans cela il resterait ouvert par-dessus
+  // la page qu'on vient de demander.
+  useEffect(() => { setMenuOuvert(false); }, [currentPage]);
 
   // LOGIQUE CRUCIALE : Ouvrir automatiquement le groupe qui contient la page active
   useEffect(() => {
@@ -144,13 +156,26 @@ const Sidebar = () => {
   };
 
   return (
+    <>
+    {/* Sur téléphone : le bouton qui appelle le menu, et le voile qui le
+        referme quand on touche à côté. */}
+    {mobile && !menuOuvert && (
+      <button onClick={() => setMenuOuvert(true)} aria-label="Ouvrir le menu" title="Menu"
+        style={{ position: 'fixed', top: 10, left: 10, zIndex: 1300, width: 44, height: 44, borderRadius: 12, border: 'none', background: PRIMARY, color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 10px rgba(0,0,0,0.2)' }}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+    )}
+    {mobile && menuOuvert && (
+      <div onClick={() => setMenuOuvert(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 1250 }} />
+    )}
     <div style={{
       fontFamily: "'Century Gothic', 'Trebuchet MS', sans-serif",
       width: w, minWidth: w, height: '100vh', position: 'fixed',
       background: `linear-gradient(180deg, ${PRIMARY} 0%, ${PRIMARY_DARK} 100%)`,
       color: '#fff', display: 'flex', flexDirection: 'column',
-      transition: 'width 0.25s cubic-bezier(.4,0,.2,1), min-width 0.25s cubic-bezier(.4,0,.2,1)',
-      overflow: 'hidden', zIndex: 10,
+      transition: 'width 0.25s cubic-bezier(.4,0,.2,1), min-width 0.25s cubic-bezier(.4,0,.2,1), transform 0.25s cubic-bezier(.4,0,.2,1)',
+      overflow: 'hidden', zIndex: mobile ? 1260 : 10,
+      transform: mobile && !menuOuvert ? 'translateX(-100%)' : 'translateX(0)',
     }}>
       <style>{`
         .modern-scroll::-webkit-scrollbar { width: 4px; }
@@ -160,7 +185,8 @@ const Sidebar = () => {
         @keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
       `}</style>
 
-      <button onClick={() => setCollapsed(c => !c)} style={{ position: 'absolute', top: 28, right: -14, width: 28, height: 28, borderRadius: '50%', border: 'none', background: PRIMARY, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.15)' }} title={collapsed ? 'Déplier' : 'Replier'}>
+      <button onClick={() => (mobile ? setMenuOuvert(false) : setCollapsed(c => !c))}
+        style={{ position: 'absolute', top: 28, right: mobile ? 10 : -14, width: 28, height: 28, borderRadius: '50%', border: 'none', background: PRIMARY, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.15)' }} title={mobile ? 'Fermer le menu' : (collapsed ? 'Déplier' : 'Replier')}>
         <span style={{ display: 'flex', transform: collapsed ? 'rotate(180deg)' : 'none', transition: 'transform 0.25s' }}>{I.chevron('#fff', 16)}</span>
       </button>
 
@@ -215,6 +241,7 @@ const Sidebar = () => {
         {!collapsed ? <button onClick={handleLogout} style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: 'none', background: 'rgba(255,255,255,0.08)', fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.5)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'center' }}>{I.logout('rgba(255,255,255,0.5)')} Déconnexion</button> : <button onClick={handleLogout} title="Déconnexion" style={{ width: 38, height: 34, borderRadius: 8, margin: '0 auto', border: 'none', background: 'rgba(255,255,255,0.08)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{I.logout('rgba(255,255,255,0.5)')}</button>}
       </div>
     </div>
+    </>
   );
 };
 

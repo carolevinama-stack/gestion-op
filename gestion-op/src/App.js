@@ -204,6 +204,25 @@ function AppLayout() {
         input[type="number"]::-webkit-outer-spin-button,
         input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
         input[type="number"] { -moz-appearance: textfield; }
+
+        /* ---------- TÉLÉPHONES ET PETITES TABLETTES ----------
+           L'application a été dessinée pour un ordinateur. Ces règles la
+           rendent utilisable sur un écran étroit sans toucher aux écrans
+           larges, où rien ne change. */
+        @media (max-width: 820px) {
+          /* Le menu passe par-dessus le contenu : la place lui est rendue. */
+          main { margin-left: 0 !important; width: 100% !important; padding: 12px !important; padding-top: 64px !important; }
+
+          /* Les tableaux sont plus larges qu'un téléphone. Plutôt que de les
+             écraser — des montants illisibles ou tronqués sur un document
+             comptable seraient pires que rien — on les fait défiler
+             horizontalement, colonnes intactes. */
+          main table { display: block; width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+          /* Un champ sous 16 px fait zoomer l'écran tout seul sur iPhone, et
+             la page reste ensuite décalée. */
+          main input, main select, main textarea { font-size: 16px !important; }
+        }
       `}</style>
       <Sidebar />
       <main style={{ ...styles.main, flex: 1 }}>
