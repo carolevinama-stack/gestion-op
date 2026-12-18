@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { useEstMobile } from '../hooks/useEcran';
 
 // ==================== PANNEAU D'APERÇU D'UN DOCUMENT ====================
 // Les documents (OP, bordereaux) s'ouvraient dans une nouvelle fenêtre. Les
@@ -29,6 +30,9 @@ const PanneauApercu = ({
   onErreur,
 }) => {
   const cadre = useRef(null);
+  // Sur un téléphone, le panneau occupe tout l'écran : il n'y a pas de place
+  // pour afficher un document A4 à côté d'un formulaire.
+  const mobile = useEstMobile();
 
   // Ce bouton est le seul chemin d'impression du document. Si le navigateur
   // refusait d'imprimer le cadre, on retombe sur l'ancienne méthode — la
@@ -52,9 +56,10 @@ const PanneauApercu = ({
 
   return (
     <aside style={{
-      position: 'fixed', top: 0, right: 0, bottom: 0, width: LARGEUR_PANNEAU_APERCU,
+      position: 'fixed', top: 0, right: 0, bottom: 0, left: mobile ? 0 : 'auto',
+      width: mobile ? '100%' : LARGEUR_PANNEAU_APERCU, zIndex: 1200,
       background: '#fff', borderLeft: '1px solid rgba(34,51,0,0.12)',
-      boxShadow: '-6px 0 24px rgba(0,0,0,0.08)', zIndex: 1200,
+      boxShadow: '-6px 0 24px rgba(0,0,0,0.08)',
       display: 'flex', flexDirection: 'column',
     }}>
       <div style={{

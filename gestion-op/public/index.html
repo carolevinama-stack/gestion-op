@@ -9,6 +9,17 @@
     <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
     <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
     <title>Gestion OP - PIF2</title>
+    <style>
+      /* Le navigateur pose une marge de 8 px autour de la page. Sur un
+         téléphone, elle suffit à provoquer un défilement horizontal : la page
+         glisse latéralement sous le doigt. Elle était déjà annulée, mais
+         seulement une fois l'utilisateur connecté — pas sur l'écran de
+         connexion lui-même. */
+      html, body { margin: 0; padding: 0; overflow-x: hidden; }
+      /* Un appui prolongé ne sélectionne plus le texte des boutons, et le
+         navigateur n'attend plus un éventuel double-appui avant de réagir. */
+      button { touch-action: manipulation; }
+    </style>
   </head>
   <body>
     <noscript>Vous devez activer JavaScript pour utiliser cette application.</noscript>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { identiteRetenue } from '../utils/identiteCache';
+import { useEstMobile } from '../hooks/useEcran';
 
 const EyeOpen = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#999" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -26,6 +27,7 @@ const LoginPage = ({ onLogin, onForgotPassword, error }) => {
   // s'affiche avant toute authentification : il ne peut pas les lire dans la
   // base. Sans eux, il reste neutre plutôt que d'annoncer une autre structure.
   const [identite] = useState(() => identiteRetenue());
+  const mobile = useEstMobile();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -57,20 +59,24 @@ const LoginPage = ({ onLogin, onForgotPassword, error }) => {
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex' }}>
+    // Sur un téléphone, les deux panneaux se superposent au lieu de se
+    // partager la largeur : le panneau gauche réclamait 320 px à lui seul, et
+    // il ne restait rien pour le formulaire sur un écran de 360 px — on ne
+    // pouvait tout simplement pas se connecter.
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: mobile ? 'column' : 'row' }}>
       {/* Panneau gauche — dégradé vert foncé → vert moyen */}
       <div style={{
-        width: '40%', minWidth: 320,
+        width: mobile ? '100%' : '40%', minWidth: mobile ? 0 : 320, flexShrink: 0,
         background: 'linear-gradient(160deg, #1B6B2E 0%, #2E9940 100%)',
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-        padding: 40, position: 'relative', overflow: 'hidden',
+        padding: mobile ? '28px 20px' : 40, position: 'relative', overflow: 'hidden',
       }}>
         <div style={{ position: 'absolute', top: -80, right: -80, width: 240, height: 240, borderRadius: '50%', background: 'rgba(255,255,255,0.04)' }} />
         <div style={{ position: 'absolute', bottom: -50, left: -50, width: 180, height: 180, borderRadius: '50%', background: 'rgba(255,255,255,0.03)' }} />
         {/* Logo direct sans cadre */}
-        <img src={identite?.logo || `${process.env.PUBLIC_URL}/logo-pif2.jpg`} alt="Logo" style={{ width: 220, display: 'block', position: 'relative', zIndex: 1 }} />
-        <div style={{ color: '#fff', fontSize: 28, fontWeight: 700, marginTop: 28, textAlign: 'center', position: 'relative', zIndex: 1 }}>Bienvenue</div>
-        <div style={{ color: 'rgba(255,255,255,0.65)', fontSize: 16, marginTop: 10, textAlign: 'center', position: 'relative', zIndex: 1, lineHeight: 1.7 }}>
+        <img src={identite?.logo || `${process.env.PUBLIC_URL}/logo-pif2.jpg`} alt="Logo" style={{ width: mobile ? 120 : 220, maxWidth: '60%', display: 'block', position: 'relative', zIndex: 1 }} />
+        <div style={{ color: '#fff', fontSize: mobile ? 22 : 28, fontWeight: 700, marginTop: mobile ? 14 : 28, textAlign: 'center', position: 'relative', zIndex: 1 }}>Bienvenue</div>
+        <div style={{ color: 'rgba(255,255,255,0.65)', fontSize: mobile ? 14 : 16, marginTop: mobile ? 6 : 10, textAlign: 'center', position: 'relative', zIndex: 1, lineHeight: 1.7 }}>
           {identite?.nomProjet
             ? <>{identite.nomProjet}{identite.pays ? <><br />{identite.pays}</> : null}</>
             : 'Gestion des Ordres de Paiement'}
@@ -78,11 +84,11 @@ const LoginPage = ({ onLogin, onForgotPassword, error }) => {
       </div>
 
       {/* Panneau droit — formulaire */}
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff', padding: '40px 60px' }}>
+      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff', padding: mobile ? '28px 20px 40px' : '40px 60px' }}>
         <div style={{ width: '100%', maxWidth: 380 }}>
           {!showForgot ? (
             <form onSubmit={handleSubmit}>
-              <h2 style={{ fontSize: 28, color: '#1B6B2E', fontWeight: 700, margin: '0 0 6px' }}>Se connecter</h2>
+              <h2 style={{ fontSize: mobile ? 24 : 28, color: '#1B6B2E', fontWeight: 700, margin: '0 0 6px' }}>Se connecter</h2>
               <p style={{ fontSize: 15, color: '#888', marginBottom: 32 }}>Entrez vos identifiants pour continuer</p>
               {error && (
                 <div style={{ padding: '10px 14px', borderRadius: 10, background: '#FFEBEE', color: '#C43E3E', fontSize: 13, fontWeight: 600, marginBottom: 16 }}>{error}</div>
