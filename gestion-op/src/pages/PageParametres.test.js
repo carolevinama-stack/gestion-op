@@ -640,3 +640,58 @@ describe('Maintenance — ce que l\'application a lu', () => {
     expect(screen.getByText(/DONT GRATUITS/)).toBeInTheDocument();
   });
 });
+
+// Un OP s'est retrouvé bloqué dans le circuit CF après une modification de
+// bordereau : absent de la file d'attente (il portait un numéro de bordereau)
+// et absent du bordereau (qui ne le listait pas). Rien à l'écran ne le
+// signalait. Cette carte les retrouve.
+describe('Maintenance — contrôler le lien OP / bordereau', () => {
+  const lancerLeControle = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+  };
+
+  test('un OP portant un bordereau qui n\'existe plus est retrouvé et nommé', async () => {
+    mockOpsEnBase = [
+      ...OPS_DE_LA_BASE,
+      { id: 'bloque', numero: 'N°0199/BM', statut: 'EN_COURS', sourceId: 'S1', exerciceId: 'E2026', montant: 1000, bordereauCF: 'BT-CF-DISPARU' },
+    ];
+    await lancerLeControle();
+    expect(await screen.findByText('Contrôle des bordereaux')).toBeInTheDocument();
+    expect(screen.getByText(/0199/)).toBeInTheDocument();
+    expect(screen.getByText(/bordereau qui n'existe plus/)).toBeInTheDocument();
+  });
+
+  // Le bouton de réparation n'existe pas tant que le contrôle n'a rien trouvé :
+  // on ne propose pas d'écrire en base sans raison.
+  test('la réparation n\'est proposée qu\'après avoir trouvé quelque chose', async () => {
+    mockOpsEnBase = OPS_DE_LA_BASE;
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    expect(screen.queryByText(/Libérer les/)).not.toBeInTheDocument();
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await screen.findByText('Contrôle des bordereaux');
+    expect(screen.queryByText(/Libérer les/)).not.toBeInTheDocument();
+  });
+
+  // Le contrôle lit, il n'écrit pas : c'est ce qui permet de le lancer sans
+  // crainte sur une base de production.
+  test('le contrôle n\'écrit rien en base', async () => {
+    mockOpsEnBase = [
+      ...OPS_DE_LA_BASE,
+      { id: 'bloque', numero: 'N°0199/BM', statut: 'EN_COURS', bordereauCF: 'BT-CF-DISPARU' },
+    ];
+    await lancerLeControle();
+    await screen.findByText('Contrôle des bordereaux');
+    expect(mockEcritures).toHaveLength(0);
+  });
+
+  test('une base saine est annoncée comme telle', async () => {
+    mockOpsEnBase = [{ id: 'op1', numero: 'N°0001/BM', statut: 'EN_COURS' }];
+    await lancerLeControle();
+    expect(await screen.findByText(/Aucun OP bloqué/)).toBeInTheDocument();
+  });
+});

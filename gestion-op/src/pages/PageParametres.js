@@ -3,9 +3,11 @@ import { useAppContext } from '../context/AppContext';
 import { db } from '../firebase';
 import { collection, doc, setDoc, addDoc, updateDoc, deleteDoc, getDocs, writeBatch, query, where } from 'firebase/firestore';
 import { styles } from '../utils/styles';
-import { formatDate, formatMontant } from '../utils/formatters';
+import { formatDate, formatMontant, formatNumeroOp } from '../utils/formatters';
 import { idCompteurOp, maxNumeroExistant } from '../utils/opCalculs';
 import { controlerRejets, orphelinsParExercice } from '../utils/controleRejets';
+import { controlerBordereaux, misesAJourLiberation } from '../utils/controleBordereaux';
+import { enregistrerJournal, nomUtilisateurJournal, ACTIONS_JOURNAL } from '../utils/journal';
 import { construireLigneExportOp } from '../utils/exportOp';
 import ChoixEmbleme from '../components/ChoixEmbleme';
 import { LOGO_PIF2, ARMOIRIE } from '../utils/logos';
@@ -300,12 +302,14 @@ const TabMaintenance = () => {
   // `ops` n'est volontairement PAS pris ici : le contexte ne garde en mémoire
   // que l'exercice actif, et tout ce qui touche à plusieurs exercices dans cet
   // onglet (recalage des compteurs, sauvegarde, export) relit la base.
-  const { projet, sources, exercices, beneficiaires, budgets, lignesBudgetaires } = useAppContext();
+  const { projet, sources, exercices, beneficiaires, budgets, lignesBudgetaires, userProfile } = useAppContext();
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [alertData, setAlertData] = useState(null);
   const [exportingJSON, setExportingJSON] = useState(false);
   const [controlant, setControlant] = useState(false);
+  const [controlantBT, setControlantBT] = useState(false);
+  const [bloques, setBloques] = useState(null);
 
   const notify = (type, title, message) => setAlertData({ type, title, message });
 
@@ -443,6 +447,106 @@ const TabMaintenance = () => {
   // Les OP sont relus EN BASE et non pris dans le contexte : le contexte ne
   // porte que l'exercice actif, et un négatif oublié peut dormir dans un
   // exercice clôturé.
+  // ===================== CONTRÔLE DU LIEN OP ↔ BORDEREAU =====================
+  // Un OP et son bordereau se tiennent par deux informations écrites dans deux
+  // documents : l'OP porte le NUMÉRO du bordereau, le bordereau porte la liste
+  // des IDENTIFIANTS de ses OP. Quand elles cessent de se répondre, l'OP
+  // disparaît de l'écran sans qu'aucun message ne le signale : la file
+  // d'attente l'écarte parce qu'il porte un bordereau, et le bordereau ne
+  // l'affiche pas parce qu'il n'est pas dans sa liste.
+  //
+  // La base entière est relue : le contexte ne garde que l'exercice actif, et
+  // un OP bloqué peut dormir dans un exercice clôturé.
+  const handleControlerBordereaux = async () => {
+    setControlantBT(true);
+    setBloques(null);
+    try {
+      const [snapOps, snapBT] = await Promise.all([
+        getDocs(collection(db, 'ops')),
+        getDocs(collection(db, 'bordereaux')),
+      ]);
+      noterLecture('Contrôle des bordereaux — OP', snapOps.size, false);
+      noterLecture('Contrôle des bordereaux — bordereaux', snapBT.size, false);
+      const tousLesOps = snapOps.docs.map(d => ({ id: d.id, ...d.data() }));
+      const tousLesBT = snapBT.docs.map(d => ({ id: d.id, ...d.data() }));
+      const r = controlerBordereaux(tousLesOps, tousLesBT);
+
+      const entete = `Base contrôlée : ${r.nbOps} OP et ${r.nbBordereaux} bordereaux, tous exercices confondus.\n\n`;
+      const reserve = r.bordereauxIncomplets.length
+        ? `\n\n${r.bordereauxIncomplets.length} bordereau(x) annonce(nt) un OP qui n'existe plus : ${r.bordereauxIncomplets.map(x => x.bordereau.numero).slice(0, 8).join(', ')}. Cela ne bloque aucun OP, mais fausse le nombre et le total affichés sur ces bordereaux.`
+        : '';
+
+      if (r.total === 0) {
+        setBloques(null);
+        notify('success', 'Contrôle des bordereaux',
+          entete + 'Aucun OP bloqué : chaque OP qui porte un bordereau figure bien sur ce bordereau.' + reserve);
+        setControlantBT(false);
+        return;
+      }
+
+      const decrire = (circuit, nom) => circuit.bloques.length === 0 ? '' :
+        `• Circuit ${nom} : ${circuit.bloques.length} OP bloqué(s)\n`
+        + (circuit.disparus.length ? `  - ${circuit.disparus.length} porte(nt) un bordereau qui n'existe plus : ${circuit.disparus.map(o => formatNumeroOp(o.numero)).slice(0, 10).join(', ')}\n` : '')
+        + (circuit.nonListes.length ? `  - ${circuit.nonListes.length} ne figure(nt) pas sur le bordereau qu'ils portent : ${circuit.nonListes.map(o => formatNumeroOp(o.numero)).slice(0, 10).join(', ')}\n` : '')
+        + (circuit.aVoir.length ? `  - dont ${circuit.aVoir.length} ont déjà avancé dans le circuit : à regarder un par un, la réparation n'y touchera pas\n` : '');
+
+      setBloques(r);
+      notify('error', 'Contrôle des bordereaux',
+        entete
+        + `${r.total} OP bloqué(s) : ils portent un numéro de bordereau sans figurer sur le bordereau correspondant. Ils sont en base et visibles dans la Liste des OP, mais ne peuvent plus avancer dans le circuit.\n\n`
+        + decrire(r.cf, 'CF') + decrire(r.ac, 'AC')
+        + `\n${r.totalLiberables} peuvent être remis dans la file d'attente de leur circuit par le bouton « Libérer » qui vient d'apparaître.`
+        + reserve);
+    } catch (e) {
+      notify('error', 'Erreur', `Contrôle impossible : ${e.message}`);
+    }
+    setControlantBT(false);
+  };
+
+  // La réparation : elle détache l'OP du bordereau fantôme et le remet dans la
+  // file d'attente de son circuit. Elle ne touche QUE les OP que le contrôle a
+  // jugés libérables — ceux qui n'ont pas avancé au-delà de la transmission —
+  // et elle demande le mot de passe administrateur, comme toute écriture qui
+  // défait une étape du circuit.
+  const handleLibererBloques = () => {
+    if (!bloques || bloques.totalLiberables === 0) return;
+    ask('Libérer les OP bloqués',
+      `${bloques.totalLiberables} OP vont être détachés de leur bordereau et remis dans la file d'attente de leur circuit.\n\n`
+      + `Les OP qui ont déjà avancé ne sont pas touchés.\n\nMot de passe administrateur :`,
+      async (motDePasse) => {
+        if (!projet?.motDePasseAdmin || motDePasse !== projet.motDePasseAdmin) {
+          notify('error', 'Mot de passe incorrect', 'Aucune modification n\'a été faite.');
+          return;
+        }
+        setSaving(true);
+        try {
+          const maintenant = new Date().toISOString();
+          const batch = writeBatch(db);
+          const journal = [];
+          [['CF', bloques.cf], ['AC', bloques.ac]].forEach(([type, circuit]) => {
+            circuit.liberables.forEach(op => {
+              batch.update(doc(db, 'ops', op.id), misesAJourLiberation(op, { type, maintenant }));
+              journal.push({ op, type, bordereau: type === 'CF' ? op.bordereauCF : op.bordereauAC });
+            });
+          });
+          await batch.commit();
+          journal.forEach(({ op, type, bordereau }) => enregistrerJournal({
+            action: ACTIONS_JOURNAL.MODIFICATION,
+            opId: op.id,
+            opNumero: op.numero,
+            details: `OP bloqué libéré : détaché du bordereau ${type} ${bordereau || '?'}, qui ne le contenait pas`,
+            utilisateur: nomUtilisateurJournal(userProfile),
+          }));
+          setBloques(null);
+          notify('success', 'OP libérés',
+            `${journal.length} OP ont retrouvé leur file d'attente. Ils réapparaissent dans le circuit correspondant.`);
+        } catch (e) {
+          notify('error', 'Erreur', `Libération impossible : ${e.message}`);
+        }
+        setSaving(false);
+      }, true);
+  };
+
   const handleControlerRejets = async () => {
     setControlant(true);
     try {
@@ -648,6 +752,26 @@ const TabMaintenance = () => {
           </div>
           <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 800, color: P.gold }}>Recaler les numéros</h3>
           <p style={{ margin: 0, fontSize: 13, color: P.textSec, lineHeight: 1.5 }}>Remettre à jour les compteurs selon les OP existants.</p>
+        </div>
+        {/* Un OP peut se retrouver bloqué entre la file d'attente et un
+            bordereau, sans qu'aucun écran ne le signale. Cette carte les
+            retrouve ; le bouton de libération n'apparaît qu'ensuite. */}
+        <div style={{ flex: 1, minWidth: 280, padding: 30, border: `1px solid ${P.border}`, borderRadius: 16, background: '#fff', boxShadow: '0 2px 8px rgba(0,0,0,.04)' }}>
+          <div onClick={controlantBT ? undefined : handleControlerBordereaux} style={{ cursor: controlantBT ? 'not-allowed' : 'pointer' }}>
+            <div style={{ width: 48, height: 48, borderRadius: 12, background: `${P.olive}15`, display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={P.olive} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            </div>
+            <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 800, color: P.olive }}>Contrôler les bordereaux</h3>
+            <p style={{ margin: 0, fontSize: 13, color: P.textSec, lineHeight: 1.5 }}>
+              {controlantBT ? 'Contrôle en cours...' : "Chercher les OP bloqués entre la file d'attente et un bordereau."}
+            </p>
+          </div>
+          {bloques && bloques.totalLiberables > 0 && (
+            <button onClick={handleLibererBloques} disabled={saving}
+              style={{ marginTop: 16, width: '100%', padding: '10px 14px', borderRadius: 10, border: 'none', background: P.olive, color: '#fff', cursor: saving ? 'wait' : 'pointer', fontSize: 13, fontWeight: 700 }}>
+              Libérer les {bloques.totalLiberables} OP bloqués
+            </button>
+          )}
         </div>
         {/* Contrôle, pas réparation : cette carte ne modifie jamais la base. */}
         <div onClick={controlant ? undefined : handleControlerRejets} style={{ flex: 1, minWidth: 280, padding: 30, border: `1px solid ${P.border}`, borderRadius: 16, cursor: controlant ? 'not-allowed' : 'pointer', background: '#fff', boxShadow: '0 2px 8px rgba(0,0,0,.04)' }}>
