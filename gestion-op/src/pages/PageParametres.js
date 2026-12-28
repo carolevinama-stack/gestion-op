@@ -457,7 +457,20 @@ const TabMaintenance = () => {
   //
   // La base entière est relue : le contexte ne garde que l'exercice actif, et
   // un OP bloqué peut dormir dans un exercice clôturé.
-  const handleControlerBordereaux = async () => {
+  // Ce contrôle relit DEUX collections entières. C'est de loin la lecture la
+  // plus lourde de cet écran après la sauvegarde, et le quota quotidien de
+  // Firebase a été dépassé quatre fois. On annonce donc la dépense avant de la
+  // faire : un contrôle ponctuel ne pose aucun problème, dix clics d'affilée
+  // si. Le tableau en bas de cette page montre ensuite ce qu'il a coûté.
+  const handleControlerBordereaux = () => ask(
+    'Contrôler les bordereaux',
+    "Cette vérification relit tous les OP et tous les bordereaux de la base, tous exercices confondus : quelques milliers de lectures, "
+    + "l'équivalent d'une sauvegarde.\n\nÀ lancer ponctuellement, pas en boucle. Le tableau « Ce que l'application a lu » en bas de cette page "
+    + "montrera ce qu'elle a coûté.\n\nLancer le contrôle ?",
+    () => lancerControleBordereaux(),
+  );
+
+  const lancerControleBordereaux = async () => {
     setControlantBT(true);
     setBloques(null);
     try {
@@ -547,7 +560,16 @@ const TabMaintenance = () => {
       }, true);
   };
 
-  const handleControlerRejets = async () => {
+  // Même remarque que pour le contrôle des bordereaux : une collection
+  // entière relue à chaque clic.
+  const handleControlerRejets = () => ask(
+    'Contrôler les rejets',
+    "Cette vérification relit tous les OP de la base, tous exercices confondus : quelques milliers de lectures.\n\n"
+    + "À lancer ponctuellement, pas en boucle.\n\nLancer le contrôle ?",
+    () => lancerControleRejets(),
+  );
+
+  const lancerControleRejets = async () => {
     setControlant(true);
     try {
       const snap = await getDocs(collection(db, 'ops'));

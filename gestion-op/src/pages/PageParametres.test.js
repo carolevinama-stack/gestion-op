@@ -300,6 +300,8 @@ describe('Maintenance — contrôler les OP de rejet', () => {
     render(<PageParametres />);
     await utilisateur.click(screen.getByText('Maintenance'));
     await utilisateur.click(screen.getByText('Contrôler les rejets'));
+    // Le contrôle annonce d'abord ce qu'il va lire : on confirme.
+    await utilisateur.click(await screen.findByText('Confirmer'));
   };
 
   test('une base saine est annoncée comme saine', async () => {
@@ -651,6 +653,7 @@ describe('Maintenance — contrôler le lien OP / bordereau', () => {
     render(<PageParametres />);
     await utilisateur.click(screen.getByText('Maintenance'));
     await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
   };
 
   test('un OP portant un bordereau qui n\'existe plus est retrouvé et nommé', async () => {
@@ -673,6 +676,7 @@ describe('Maintenance — contrôler le lien OP / bordereau', () => {
     await utilisateur.click(screen.getByText('Maintenance'));
     expect(screen.queryByText(/Libérer les/)).not.toBeInTheDocument();
     await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
     await screen.findByText('Contrôle des bordereaux');
     expect(screen.queryByText(/Libérer les/)).not.toBeInTheDocument();
   });
@@ -693,5 +697,42 @@ describe('Maintenance — contrôler le lien OP / bordereau', () => {
     mockOpsEnBase = [{ id: 'op1', numero: 'N°0001/BM', statut: 'EN_COURS' }];
     await lancerLeControle();
     expect(await screen.findByText(/Aucun OP bloqué/)).toBeInTheDocument();
+  });
+});
+
+// Le quota quotidien de lectures a été dépassé quatre fois. Ces deux contrôles
+// relisent des collections entières : la dépense est annoncée AVANT d'être
+// faite, et un clic de curiosité ne coûte rien.
+describe('Maintenance — les contrôles annoncent ce qu\'ils vont lire', () => {
+  const ouvrirMaintenance = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    return utilisateur;
+  };
+
+  test('le contrôle des bordereaux prévient avant de lire', async () => {
+    const utilisateur = await ouvrirMaintenance();
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    expect(await screen.findByText(/quelques milliers de lectures/)).toBeInTheDocument();
+  });
+
+  // Renoncer ne doit rien coûter : sans confirmation, aucune lecture, donc
+  // aucun rapport.
+  test('renoncer ne lance aucune lecture', async () => {
+    mockOpsEnBase = [{ id: 'bloque', numero: 'N°0199/BM', statut: 'EN_COURS', bordereauCF: 'BT-CF-DISPARU' }];
+    const utilisateur = await ouvrirMaintenance();
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(screen.getByText('Annuler'));
+    // Aucun rapport, donc aucune lecture : le texte de la carte est toujours
+    // le seul présent.
+    expect(screen.queryByText('Contrôle des bordereaux')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Libérer les/)).not.toBeInTheDocument();
+  });
+
+  test('le contrôle des rejets prévient aussi', async () => {
+    const utilisateur = await ouvrirMaintenance();
+    await utilisateur.click(screen.getByText('Contrôler les rejets'));
+    expect(await screen.findByText(/quelques milliers de lectures/)).toBeInTheDocument();
   });
 });
