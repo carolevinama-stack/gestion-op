@@ -824,3 +824,43 @@ describe('Maintenance — le rapport nomme tous les OP concernés', () => {
     expect(await screen.findByText(/0211.*BT-FANTOME/s)).toBeInTheDocument();
   });
 });
+
+// Un numéro seul ne dit pas de quel OP il s'agit. Le rapport donne donc aussi
+// le bénéficiaire et le montant — de quoi reconnaître l'OP sans l'ouvrir.
+describe('Maintenance — chaque OP du rapport est identifiable', () => {
+  const lancerLeControle = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
+    return utilisateur;
+  };
+
+  test('numéro, bénéficiaire et montant sont donnés ensemble', async () => {
+    mockOpsEnBase = [{ id: 'b1', numero: 'N°0210/BM', beneficiaireNom: 'ENTREPRISE ALPHA', montant: 250000, statut: 'EN_COURS', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['b1'] }];
+    await lancerLeControle();
+    const rapport = await screen.findByText(/resté\(s\) en arrière/);
+    expect(rapport.textContent).toMatch(/0210/);
+    expect(rapport.textContent).toMatch(/ENTREPRISE ALPHA/);
+    expect(rapport.textContent).toMatch(/250/);
+  });
+
+  // Un OP sans numéro ne doit pas produire une ligne muette.
+  test('un OP sans numéro est tout de même désigné', async () => {
+    mockOpsEnBase = [{ id: 'b1', statut: 'EN_COURS', bordereauCF: 'BT-FANTOME' }];
+    mockBordereauxEnBase = [];
+    await lancerLeControle();
+    expect((await screen.findByText(/bordereau disparu/)).textContent).toMatch(/sans numéro/);
+  });
+
+  // Les OP annoncés par un bordereau mais absents de la base : seul leur
+  // identifiant subsiste, et il doit être donné.
+  test('un bordereau incomplet nomme les OP qui lui manquent', async () => {
+    mockOpsEnBase = [{ id: 'b1', numero: 'N°0210/BM', statut: 'EN_COURS', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', opsIds: ['b1', 'op-efface'] }];
+    await lancerLeControle();
+    expect((await screen.findByText(/OP introuvable/)).textContent).toMatch(/op-efface/);
+  });
+});

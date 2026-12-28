@@ -489,8 +489,11 @@ const TabMaintenance = () => {
       const r = controlerBordereaux(tousLesOps, tousLesBT);
 
       const entete = `Base contrôlée : ${r.nbOps} OP et ${r.nbBordereaux} bordereaux, tous exercices confondus.\n\n`;
+      // Ces OP-là n'existent plus en base : on ne peut donner que leur
+      // identifiant, qui reste retrouvable dans le journal.
       const reserve = r.bordereauxIncomplets.length
-        ? `\n\n${r.bordereauxIncomplets.length} bordereau(x) annonce(nt) un OP qui n'existe plus : ${r.bordereauxIncomplets.map(x => x.bordereau.numero).join(', ')}. Cela ne bloque aucun OP, mais fausse le nombre et le total affichés sur ces bordereaux.`
+        ? `\n\n${r.bordereauxIncomplets.length} bordereau(x) annonce(nt) un OP qui n'existe plus. Cela ne bloque aucun OP, mais fausse le nombre et le total affichés sur ces bordereaux :\n`
+          + r.bordereauxIncomplets.map(x => `    ${x.bordereau.numero} — ${x.introuvables.length} OP introuvable(s) : ${x.introuvables.join(', ')}`).join('\n')
         : '';
 
       if (r.total === 0) {
@@ -506,6 +509,10 @@ const TabMaintenance = () => {
       // par un dans Consulter OP. Une liste tronquée obligerait à relancer le
       // contrôle pour voir la suite — et chaque contrôle relit la base.
       const PLAFOND_LISTE = 60;
+      // Un numéro seul ne dit pas de quel OP il s'agit : on donne aussi le
+      // bénéficiaire et le montant, de quoi le reconnaître sans ouvrir
+      // Consulter OP.
+      const decrireOp = (op) => `${formatNumeroOp(op.numero) || '(sans numéro)'} — ${op.beneficiaireNom || 'bénéficiaire inconnu'} — ${formatMontant(op.montant || 0)} F`;
       const enumerer = (lignes) => lignes.slice(0, PLAFOND_LISTE).map(l => `    ${l}`).join('\n')
         + (lignes.length > PLAFOND_LISTE ? `\n    … et ${lignes.length - PLAFOND_LISTE} autre(s)` : '');
 
@@ -513,13 +520,13 @@ const TabMaintenance = () => {
         `• Circuit ${nom} : ${circuit.desaccordes.length} OP resté(s) en arrière de leur bordereau\n`
         + `  Ils figurent bien sur un bordereau déjà transmis, mais ont gardé le statut d'avant la transmission.\n`
         + enumerer(circuit.desaccordes.map(d =>
-          `${formatNumeroOp(d.op.numero)} — bordereau ${d.bordereau?.numero || '?'}, transmis le ${d.bordereau?.dateTransmission ? formatDate(d.bordereau.dateTransmission) : '?'}`))
+          `${decrireOp(d.op)}\n      (bordereau ${d.bordereau?.numero || '?'}, transmis le ${d.bordereau?.dateTransmission ? formatDate(d.bordereau.dateTransmission) : '?'})`))
         + '\n';
 
       const decrire = (circuit, nom) => circuit.bloques.length === 0 ? '' :
         `• Circuit ${nom} : ${circuit.bloques.length} OP bloqué(s)\n`
-        + (circuit.disparus.length ? `  - ${circuit.disparus.length} porte(nt) un bordereau qui n'existe plus :\n${enumerer(circuit.disparus.map(o => `${formatNumeroOp(o.numero)} — bordereau ${(nom === 'CF' ? o.bordereauCF : o.bordereauAC) || '?'}`))}\n` : '')
-        + (circuit.nonListes.length ? `  - ${circuit.nonListes.length} ne figure(nt) pas sur le bordereau qu'ils portent :\n${enumerer(circuit.nonListes.map(o => `${formatNumeroOp(o.numero)} — bordereau ${(nom === 'CF' ? o.bordereauCF : o.bordereauAC) || '?'}`))}\n` : '')
+        + (circuit.disparus.length ? `  - ${circuit.disparus.length} porte(nt) un bordereau qui n'existe plus :\n${enumerer(circuit.disparus.map(o => `${decrireOp(o)}\n      (bordereau disparu : ${(nom === 'CF' ? o.bordereauCF : o.bordereauAC) || '?'})`))}\n` : '')
+        + (circuit.nonListes.length ? `  - ${circuit.nonListes.length} ne figure(nt) pas sur le bordereau qu'ils portent :\n${enumerer(circuit.nonListes.map(o => `${decrireOp(o)}\n      (bordereau ${(nom === 'CF' ? o.bordereauCF : o.bordereauAC) || '?'})`))}\n` : '')
         + (circuit.aVoir.length ? `  - dont ${circuit.aVoir.length} ont déjà avancé dans le circuit : à regarder un par un, la réparation n'y touchera pas\n` : '');
 
       setBloques(r);
@@ -579,7 +586,7 @@ const TabMaintenance = () => {
           setBloques(null);
           notify('success', 'OP réparés',
             `${journal.length} OP ont retrouvé leur place :\n\n`
-            + journal.map(({ op, details }) => `• ${formatNumeroOp(op.numero)} — ${details}`).join('\n')
+            + journal.map(({ op, details }) => `• ${formatNumeroOp(op.numero) || '(sans numéro)'} — ${op.beneficiaireNom || 'bénéficiaire inconnu'}\n  ${details}`).join('\n')
             + `\n\nIls réapparaissent dans le circuit : dans la file d'attente pour ceux qui ont été détachés, dans l'écran de retour pour ceux qui sont partis avec leur bordereau.\n\n`
             + `Chaque réparation est inscrite au journal.`);
         } catch (e) {
