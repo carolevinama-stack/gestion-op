@@ -1,7 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { db } from '../firebase';
-import { collection, doc, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, updateDoc, writeBatch, runTransaction } from 'firebase/firestore';
 //                                                             ^^^^^^^^^
 import { styles } from '../utils/styles';
 import { formatMontant, escapeHtml, montantEnLettres, formatNumeroOp } from '../utils/formatters';
@@ -14,6 +14,7 @@ import { misesAJourReintroduction } from '../utils/differes';
 import Pagination from '../components/Pagination';
 import { lireOpsParIds } from '../utils/lireOps';
 import PanneauApercu, { LARGEUR_PANNEAU_APERCU } from '../components/PanneauApercu';
+import { majApresAjout, majApresRetrait, retraitLaisseraitVide, majOpRattachee } from '../utils/bordereauOps';
 
 // ============================================================
 // ICÔNES
@@ -310,18 +311,33 @@ const PageCircuitCF = () => {
   const handleAddOpToBT = async (bt, opId) => {
     if(isBordereauLocked(bt)){notify("error", "Bloqué", "Bordereau verrouillé."); return;}
     try{
-      const nIds = [...bt.opsIds, opId]; const nT = nIds.reduce((s,id) => s + (ops.find(x=>x.id===id)?.montant||0), 0);
-      // Le bordereau et l'OP énoncent le MÊME fait à deux endroits : le
-      // bordereau liste l'OP, l'OP porte le numéro du bordereau. En deux
-      // écritures séparées, une panne entre les deux laissait le bordereau
-      // compter un OP qui s'ignorait : l'OP restait dans la file d'attente et
-      // pouvait partir sur un SECOND bordereau, compté deux fois. Un seul lot.
+      // La liste des OP du bordereau est RELUE dans une transaction avant
+      // d'être réécrite. Elle était calculée sur la copie affichée à l'écran :
+      // deux personnes qui composaient le même bordereau en même temps
+      // s'effaçaient l'une l'autre, et l'OP effacé de la liste gardait le
+      // numéro du bordereau — il n'était donc plus nulle part. C'est ce qui a
+      // bloqué plusieurs OP dans le circuit.
+      //
+      // Le numéro écrit sur l'OP vient lui aussi de la version relue : si le
+      // bordereau a été renuméroté entre-temps, c'est le nouveau numéro qui
+      // est posé.
       const maintenant = new Date().toISOString();
-      const batch = writeBatch(db);
-      batch.update(doc(db,'bordereaux',bt.id),{opsIds: nIds, nbOps: nIds.length, totalMontant: nT, updatedAt: maintenant});
-      batch.update(doc(db,'ops',opId),{bordereauCF: bt.numero, updatedAt: maintenant});
-      await batch.commit();
-      setModalEditBT(p => p ? {...p, opsIds: nIds, nbOps: nIds.length, totalMontant: nT} : null);
+      const montantOp = ops.find(o => o.id === opId)?.montant;
+      const resultat = await runTransaction(db, async (t) => {
+        const btRef = doc(db, 'bordereaux', bt.id);
+        const snap = await t.get(btRef);
+        if (!snap.exists()) throw new Error("Ce bordereau n'existe plus. Rechargez la page.");
+        const enBase = { id: snap.id, ...snap.data() };
+        const maj = majApresAjout(enBase, opId, montantOp, maintenant);
+        t.update(btRef, maj);
+        // L'OP rejoint le bordereau DANS L'ÉTAT DU BORDEREAU : si celui-ci
+        // est déjà parti au contrôle, l'OP part avec lui, à la même date.
+        // Sans cela il restait « En cours » sur un bordereau transmis, donc
+        // invisible des deux côtés du circuit.
+        t.update(doc(db, 'ops', opId), majOpRattachee(enBase, { type: 'CF', champBordereau: 'bordereauCF', maintenant }));
+        return maj;
+      });
+      setModalEditBT(p => p ? {...p, opsIds: resultat.opsIds, nbOps: resultat.nbOps, totalMontant: resultat.totalMontant} : null);
     }catch(e){notify("error", "Erreur", e.message);}
   };
 
@@ -332,21 +348,29 @@ const PageCircuitCF = () => {
     if(bt.opsIds.length <= 1){notify("warning", "Attention", "Un bordereau ne peut pas être vide."); return;}
     ask("Retirer OP", "Retirer cet OP du bordereau ?", async () => {
       try{
-        const nIds = bt.opsIds.filter(id => id !== opId); const nT = nIds.reduce((s,id) => s + (ops.find(x=>x.id===id)?.montant||0), 0);
-        // Même règle qu'au rattachement : les deux écritures ensemble, sinon
-        // le bordereau continue de compter un OP qu'il ne contient plus.
+        // Même relecture qu'au rattachement, et pour la même raison : la
+        // liste réécrite doit partir de ce que la base contient à cet
+        // instant, pas de ce que la fenêtre affiche.
         const maintenant = new Date().toISOString();
-        const batch = writeBatch(db);
-        batch.update(doc(db,'bordereaux',bt.id),{opsIds: nIds, nbOps: nIds.length, totalMontant: nT, updatedAt: maintenant});
-        // Un OP à la corbeille qu'on retire d'un bordereau doit Y RESTER : lui
-        // rendre le statut « EN_COURS » le ressusciterait. C'est le cas des
-        // fantômes laissés par les suppressions d'avant le garde-fou de
-        // Consulter OP, qu'il faut justement pouvoir retirer des bordereaux.
-        const majOp = { bordereauCF: null, updatedAt: maintenant };
-        if (op?.statut !== 'SUPPRIME') majOp.statut = 'EN_COURS';
-        batch.update(doc(db,'ops',opId), majOp);
-        await batch.commit();
-        setModalEditBT(p => p ? {...p, opsIds: nIds, nbOps: nIds.length, totalMontant: nT} : null);
+        const montantOp = op?.montant;
+        const resultat = await runTransaction(db, async (t) => {
+          const btRef = doc(db, 'bordereaux', bt.id);
+          const snap = await t.get(btRef);
+          if (!snap.exists()) throw new Error("Ce bordereau n'existe plus. Rechargez la page.");
+          const enBase = { id: snap.id, ...snap.data() };
+          // La règle « un bordereau ne peut pas être vide » se vérifie elle
+          // aussi sur la version relue.
+          if (retraitLaisseraitVide(enBase, opId)) throw new Error("Un bordereau ne peut pas être vide. Annulez-le plutôt.");
+          const maj = majApresRetrait(enBase, opId, montantOp, maintenant);
+          t.update(btRef, maj);
+          // Un OP à la corbeille qu'on retire d'un bordereau doit Y RESTER :
+          // lui rendre son statut de circuit le ressusciterait.
+          const majOp = { bordereauCF: null, updatedAt: maintenant };
+          if (op?.statut !== 'SUPPRIME') majOp.statut = 'EN_COURS';
+          t.update(doc(db, 'ops', opId), majOp);
+          return maj;
+        });
+        setModalEditBT(p => p ? {...p, opsIds: resultat.opsIds, nbOps: resultat.nbOps, totalMontant: resultat.totalMontant} : null);
       }catch(e){notify("error", "Erreur", e.message);}
     });
   };

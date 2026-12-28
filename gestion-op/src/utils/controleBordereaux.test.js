@@ -1,4 +1,4 @@
-import { controlerBordereaux, controlerCircuit, misesAJourLiberation } from './controleBordereaux';
+import { controlerBordereaux, controlerCircuit, misesAJourLiberation, misesAJourAlignement } from './controleBordereaux';
 
 // ==================== LIEN OP ↔ BORDEREAU ====================
 // Un OP s'est retrouvé bloqué dans le circuit CF après une modification de
@@ -158,5 +158,80 @@ describe('Le contrôle ne tombe jamais en panne sur des données abîmées', () 
     const r = controlerCircuit([op('a', { bordereauCF: 'BT-CF-012' })], [{ numero: 'BT-CF-012', type: 'CF' }],
       { type: 'CF', champ: 'bordereauCF', statutsLiberables: ['EN_COURS'] });
     expect(r.nonListes.map(o => o.id)).toEqual(['a']);
+  });
+});
+
+// ==================== L'OP RESTÉ EN ARRIÈRE DE SON BORDEREAU ====================
+// Le cas réellement rencontré, et que le premier contrôle ne voyait pas : l'OP
+// figure BIEN sur son bordereau, le lien est sain — mais le bordereau est
+// parti au contrôle et l'OP est resté « En cours ». Il est alors invisible des
+// deux côtés : la file d'attente l'écarte (il porte un bordereau), l'écran de
+// retour ne le montre pas (il n'est pas transmis).
+describe('L\'OP ajouté à un bordereau déjà parti', () => {
+  const parti = (numero, opsIds) => bt(numero, opsIds, { statut: 'ENVOYE', dateTransmission: '2026-12-20' });
+
+  test('il est retrouvé, alors que son lien est pourtant sain', () => {
+    const r = controlerBordereaux(
+      [op('a', { bordereauCF: 'BT-CF-012' })],
+      [parti('BT-CF-012', ['a'])],
+    );
+    expect(r.cf.bloques).toHaveLength(0);          // le lien n'est pas en cause
+    expect(r.cf.desaccordes).toHaveLength(1);
+    expect(r.cf.desaccordes[0].op.id).toBe('a');
+    expect(r.total).toBe(1);
+  });
+
+  test('ses compagnons de bordereau, eux, ne sont pas signalés', () => {
+    const r = controlerBordereaux(
+      [op('a', { bordereauCF: 'BT-CF-012', statut: 'TRANSMIS_CF' }), op('b', { bordereauCF: 'BT-CF-012' })],
+      [parti('BT-CF-012', ['a', 'b'])],
+    );
+    expect(r.cf.desaccordes.map(d => d.op.id)).toEqual(['b']);
+  });
+
+  test('sur un bordereau encore en préparation, rien n\'est signalé', () => {
+    const r = controlerBordereaux([op('a', { bordereauCF: 'BT-CF-012' })], [bt('BT-CF-012', ['a'])]);
+    expect(r.total).toBe(0);
+  });
+
+  test('côté AC, c\'est le visa du CF qui marque l\'attente', () => {
+    const r = controlerBordereaux(
+      [{ id: 'a', statut: 'VISE_CF', bordereauAC: 'BT-AC-004' }],
+      [bt('BT-AC-004', ['a'], { type: 'AC', statut: 'ENVOYE', dateTransmission: '2026-12-22' })],
+    );
+    expect(r.ac.desaccordes).toHaveLength(1);
+  });
+
+  test('la réparation les compte avec les autres', () => {
+    const r = controlerBordereaux(
+      [op('a', { bordereauCF: 'BT-CF-012' }), op('b', { bordereauCF: 'BT-CF-DISPARU' })],
+      [parti('BT-CF-012', ['a'])],
+    );
+    expect(r.totalDesaccordes).toBe(1);
+    expect(r.totalLiberables).toBe(1);
+    expect(r.totalReparables).toBe(2);
+  });
+});
+
+describe('Ce que la remise d\'aplomb écrit', () => {
+  const maintenant = '2026-12-28T10:00:00.000Z';
+
+  test('l\'OP prend le statut et la date de son bordereau', () => {
+    const maj = misesAJourAlignement(
+      { op: op('a'), bordereau: { dateTransmission: '2026-12-20' } },
+      { type: 'CF', maintenant },
+    );
+    expect(maj).toEqual({ statut: 'TRANSMIS_CF', dateTransmissionCF: '2026-12-20', updatedAt: maintenant });
+  });
+
+  // Le lien au bordereau n'est pas touché : il était juste.
+  test('elle ne détache rien', () => {
+    const maj = misesAJourAlignement({ op: op('a'), bordereau: {} }, { type: 'CF', maintenant });
+    expect(maj.bordereauCF).toBeUndefined();
+  });
+
+  test('côté AC, le statut et la date de l\'AC', () => {
+    const maj = misesAJourAlignement({ op: op('a'), bordereau: { dateTransmission: '2026-12-22' } }, { type: 'AC', maintenant });
+    expect(maj).toMatchObject({ statut: 'TRANSMIS_AC', dateTransmissionAC: '2026-12-22' });
   });
 });

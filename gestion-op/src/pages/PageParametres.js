@@ -6,7 +6,7 @@ import { styles } from '../utils/styles';
 import { formatDate, formatMontant, formatNumeroOp } from '../utils/formatters';
 import { idCompteurOp, maxNumeroExistant } from '../utils/opCalculs';
 import { controlerRejets, orphelinsParExercice } from '../utils/controleRejets';
-import { controlerBordereaux, misesAJourLiberation } from '../utils/controleBordereaux';
+import { controlerBordereaux, misesAJourLiberation, misesAJourAlignement } from '../utils/controleBordereaux';
 import { enregistrerJournal, nomUtilisateurJournal, ACTIONS_JOURNAL } from '../utils/journal';
 import { construireLigneExportOp } from '../utils/exportOp';
 import ChoixEmbleme from '../components/ChoixEmbleme';
@@ -497,6 +497,10 @@ const TabMaintenance = () => {
         return;
       }
 
+      const decrireDesaccord = (circuit, nom) => circuit.desaccordes.length === 0 ? '' :
+        `• Circuit ${nom} : ${circuit.desaccordes.length} OP resté(s) en arrière de leur bordereau\n`
+        + `  Ils figurent bien sur un bordereau déjà transmis, mais ont gardé le statut d'avant la transmission : ${circuit.desaccordes.map(d => formatNumeroOp(d.op.numero)).slice(0, 10).join(', ')}\n`;
+
       const decrire = (circuit, nom) => circuit.bloques.length === 0 ? '' :
         `• Circuit ${nom} : ${circuit.bloques.length} OP bloqué(s)\n`
         + (circuit.disparus.length ? `  - ${circuit.disparus.length} porte(nt) un bordereau qui n'existe plus : ${circuit.disparus.map(o => formatNumeroOp(o.numero)).slice(0, 10).join(', ')}\n` : '')
@@ -506,9 +510,10 @@ const TabMaintenance = () => {
       setBloques(r);
       notify('error', 'Contrôle des bordereaux',
         entete
-        + `${r.total} OP bloqué(s) : ils portent un numéro de bordereau sans figurer sur le bordereau correspondant. Ils sont en base et visibles dans la Liste des OP, mais ne peuvent plus avancer dans le circuit.\n\n`
+        + `${r.total} OP bloqué(s) dans le circuit. Ils sont en base et visibles dans la Liste des OP, mais n'apparaissent ni dans la file d'attente ni dans l'écran de retour.\n\n`
         + decrire(r.cf, 'CF') + decrire(r.ac, 'AC')
-        + `\n${r.totalLiberables} peuvent être remis dans la file d'attente de leur circuit par le bouton « Libérer » qui vient d'apparaître.`
+        + decrireDesaccord(r.cf, 'CF') + decrireDesaccord(r.ac, 'AC')
+        + `\n${r.totalReparables} peuvent être remis d'aplomb par le bouton « Réparer » qui vient d'apparaître : les OP détachés d'un bordereau fantôme retournent dans la file d'attente, ceux restés en arrière prennent l'état de leur bordereau.`
         + reserve);
     } catch (e) {
       notify('error', 'Erreur', `Contrôle impossible : ${e.message}`);
@@ -522,9 +527,11 @@ const TabMaintenance = () => {
   // et elle demande le mot de passe administrateur, comme toute écriture qui
   // défait une étape du circuit.
   const handleLibererBloques = () => {
-    if (!bloques || bloques.totalLiberables === 0) return;
-    ask('Libérer les OP bloqués',
-      `${bloques.totalLiberables} OP vont être détachés de leur bordereau et remis dans la file d'attente de leur circuit.\n\n`
+    if (!bloques || bloques.totalReparables === 0) return;
+    ask('Réparer les OP bloqués',
+      `${bloques.totalReparables} OP vont être remis d'aplomb :\n`
+      + `• ${bloques.totalLiberables} détaché(s) d'un bordereau qui ne les contient pas, et remis dans la file d'attente ;\n`
+      + `• ${bloques.totalDesaccordes} remis dans l'état de leur bordereau, qui est déjà parti.\n\n`
       + `Les OP qui ont déjà avancé ne sont pas touchés.\n\nMot de passe administrateur :`,
       async (motDePasse) => {
         if (!projet?.motDePasseAdmin || motDePasse !== projet.motDePasseAdmin) {
@@ -539,20 +546,24 @@ const TabMaintenance = () => {
           [['CF', bloques.cf], ['AC', bloques.ac]].forEach(([type, circuit]) => {
             circuit.liberables.forEach(op => {
               batch.update(doc(db, 'ops', op.id), misesAJourLiberation(op, { type, maintenant }));
-              journal.push({ op, type, bordereau: type === 'CF' ? op.bordereauCF : op.bordereauAC });
+              journal.push({ op, details: `OP bloqué libéré : détaché du bordereau ${type} ${(type === 'CF' ? op.bordereauCF : op.bordereauAC) || '?'}, qui ne le contenait pas` });
+            });
+            circuit.desaccordes.forEach(({ op, bordereau }) => {
+              batch.update(doc(db, 'ops', op.id), misesAJourAlignement({ op, bordereau }, { type, maintenant }));
+              journal.push({ op, details: `OP remis dans l'état de son bordereau ${type} ${bordereau?.numero || '?'}, transmis le ${bordereau?.dateTransmission || '?'}` });
             });
           });
           await batch.commit();
-          journal.forEach(({ op, type, bordereau }) => enregistrerJournal({
+          journal.forEach(({ op, details }) => enregistrerJournal({
             action: ACTIONS_JOURNAL.MODIFICATION,
             opId: op.id,
             opNumero: op.numero,
-            details: `OP bloqué libéré : détaché du bordereau ${type} ${bordereau || '?'}, qui ne le contenait pas`,
+            details,
             utilisateur: nomUtilisateurJournal(userProfile),
           }));
           setBloques(null);
-          notify('success', 'OP libérés',
-            `${journal.length} OP ont retrouvé leur file d'attente. Ils réapparaissent dans le circuit correspondant.`);
+          notify('success', 'OP réparés',
+            `${journal.length} OP ont retrouvé leur place. Ils réapparaissent dans le circuit : dans la file d'attente pour ceux qui ont été détachés, dans l'écran de retour pour ceux qui sont partis avec leur bordereau.`);
         } catch (e) {
           notify('error', 'Erreur', `Libération impossible : ${e.message}`);
         }
@@ -788,10 +799,10 @@ const TabMaintenance = () => {
               {controlantBT ? 'Contrôle en cours...' : "Chercher les OP bloqués entre la file d'attente et un bordereau."}
             </p>
           </div>
-          {bloques && bloques.totalLiberables > 0 && (
+          {bloques && bloques.totalReparables > 0 && (
             <button onClick={handleLibererBloques} disabled={saving}
               style={{ marginTop: 16, width: '100%', padding: '10px 14px', borderRadius: 10, border: 'none', background: P.olive, color: '#fff', cursor: saving ? 'wait' : 'pointer', fontSize: 13, fontWeight: 700 }}>
-              Libérer les {bloques.totalLiberables} OP bloqués
+              Réparer les {bloques.totalReparables} OP bloqués
             </button>
           )}
         </div>

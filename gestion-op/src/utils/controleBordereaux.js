@@ -22,6 +22,10 @@
 const STATUTS_LIBERABLES_CF = ['EN_COURS', 'DIFFERE_CF', 'TRANSMIS_CF'];
 const STATUTS_LIBERABLES_AC = ['VISE_CF', 'DIFFERE_AC', 'TRANSMIS_AC'];
 
+// Le statut que porte un OP qui attend encore d'être transmis, par circuit.
+// C'est celui qu'un OP garde à tort quand il rejoint un bordereau DÉJÀ parti.
+const STATUT_AVANT_TRANSMISSION = { CF: 'EN_COURS', AC: 'VISE_CF' };
+
 const numerosExistants = (bordereaux, type) => new Set(
   (bordereaux || [])
     .filter(bt => bt && bt.type === type && bt.statut !== 'SUPPRIME' && bt.numero)
@@ -52,11 +56,20 @@ export const controlerCircuit = (ops, bordereaux, { type, champ, statutsLiberabl
 
   const disparus = [];
   const nonListes = [];
+  // Troisième rupture, celle qui ne touche pas au LIEN mais à l'ÉTAT : l'OP
+  // figure bien sur un bordereau déjà transmis, mais il a gardé le statut
+  // d'avant la transmission. Il est alors invisible des deux côtés du
+  // circuit : la file d'attente l'écarte (il porte un bordereau), l'écran de
+  // retour ne le montre pas (il n'est pas « transmis »). C'est ce qui arrive à
+  // un OP ajouté à un bordereau APRÈS son départ.
+  const desaccordes = [];
   concernes.forEach(op => {
     const numero = op[champ];
     if (!existants.has(numero)) { disparus.push(op); return; }
     const bt = index.get(numero);
-    if (!(bt.opsIds || []).includes(op.id)) nonListes.push(op);
+    if (!(bt.opsIds || []).includes(op.id)) { nonListes.push(op); return; }
+    const partiDepuis = bt.statut === 'ENVOYE' || !!bt.dateTransmission;
+    if (partiDepuis && op.statut === STATUT_AVANT_TRANSMISSION[type]) desaccordes.push({ op, bordereau: bt });
   });
 
   const bloques = [...disparus, ...nonListes];
@@ -64,6 +77,7 @@ export const controlerCircuit = (ops, bordereaux, { type, champ, statutsLiberabl
     type,
     disparus,
     nonListes,
+    desaccordes,
     bloques,
     // Ceux que la réparation peut remettre dans la file sans rien défaire.
     liberables: bloques.filter(op => statutsLiberables.includes(op.statut)),
@@ -91,8 +105,11 @@ export const controlerBordereaux = (ops, bordereaux) => {
     cf,
     ac,
     bordereauxIncomplets,
-    total: cf.bloques.length + ac.bloques.length,
+    total: cf.bloques.length + ac.bloques.length + cf.desaccordes.length + ac.desaccordes.length,
     totalLiberables: cf.liberables.length + ac.liberables.length,
+    totalDesaccordes: cf.desaccordes.length + ac.desaccordes.length,
+    // Tout ce que la réparation sait remettre d'aplomb, des deux sortes.
+    totalReparables: cf.liberables.length + ac.liberables.length + cf.desaccordes.length + ac.desaccordes.length,
   };
 };
 
@@ -109,4 +126,13 @@ export const misesAJourLiberation = (op, { type, maintenant }) => {
   const maj = { bordereauAC: null, dateTransmissionAC: null, updatedAt: maintenant };
   if (op.statut === 'TRANSMIS_AC') maj.statut = 'VISE_CF';
   return maj;
+};
+
+// Remettre l'OP dans l'état de son bordereau : il est bien dessus, le
+// bordereau est bien parti, seul son statut était resté en arrière.
+export const misesAJourAlignement = ({ op, bordereau }, { type, maintenant }) => {
+  if (type === 'CF') {
+    return { statut: 'TRANSMIS_CF', dateTransmissionCF: bordereau?.dateTransmission || null, updatedAt: maintenant };
+  }
+  return { statut: 'TRANSMIS_AC', dateTransmissionAC: bordereau?.dateTransmission || null, updatedAt: maintenant };
 };

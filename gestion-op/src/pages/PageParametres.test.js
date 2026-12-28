@@ -57,7 +57,7 @@ jest.mock('firebase/firestore', () => ({
   getDocs: (ref) => {
     const parCollection = {
       ops: mockOpsEnBase,
-      bordereaux: [{ numero: 'BT-001', type: 'CF' }],
+      bordereaux: mockBordereauxEnBase,
       users: [{ nom: 'Testeuse', email: 't@x.y', role: 'ADMIN' }],
       journal: [{ date: '2026-01-01', action: 'CREATION' }],
       sources: [{ sigle: 'BM', nom: 'Banque Mondiale' }],
@@ -102,6 +102,8 @@ const OPS_DU_CONTEXTE = [
 
 // La base, elle, contient en plus les archives de l'exercice clos. Les numéros
 // portent le sigle de la source : c'est le format que lit maxNumeroExistant.
+let mockBordereauxEnBase = [{ numero: 'BT-001', type: 'CF' }];
+
 const OPS_DE_LA_BASE = [
   ...OPS_DU_CONTEXTE,
   { id: 'op3', numero: 'N°0101/BM', type: 'DEFINITIF', statut: 'ARCHIVE', sourceId: 'S1', exerciceId: 'E2025', montant: 5000,
@@ -155,6 +157,7 @@ const lancerLaSauvegarde = async () => {
 
 beforeEach(() => {
   mockOpsEnBase = OPS_DE_LA_BASE;
+  mockBordereauxEnBase = [{ numero: 'BT-001', type: 'CF' }];
   mockFeuilles = {};
   mockFichierEcrit = null;
   mockEcritures = [];
@@ -364,6 +367,7 @@ describe('Maintenance — contrôler les OP de rejet', () => {
 
   test('le contrôle annonce combien d\'OP il a examinés', async () => {
     mockOpsEnBase = OPS_DE_LA_BASE;
+  mockBordereauxEnBase = [{ numero: 'BT-001', type: 'CF' }];
     await lancerLeControle();
     expect((await screen.findByText(/Base contrôlée/)).textContent).toMatch(/4 OP au total/);
   });
@@ -671,6 +675,7 @@ describe('Maintenance — contrôler le lien OP / bordereau', () => {
   // on ne propose pas d'écrire en base sans raison.
   test('la réparation n\'est proposée qu\'après avoir trouvé quelque chose', async () => {
     mockOpsEnBase = OPS_DE_LA_BASE;
+  mockBordereauxEnBase = [{ numero: 'BT-001', type: 'CF' }];
     const utilisateur = userEvent.setup();
     render(<PageParametres />);
     await utilisateur.click(screen.getByText('Maintenance'));
@@ -734,5 +739,43 @@ describe('Maintenance — les contrôles annoncent ce qu\'ils vont lire', () => 
     const utilisateur = await ouvrirMaintenance();
     await utilisateur.click(screen.getByText('Contrôler les rejets'));
     expect(await screen.findByText(/quelques milliers de lectures/)).toBeInTheDocument();
+  });
+});
+
+// Le cas réellement rencontré : l'OP figure bien sur son bordereau — le lien
+// est sain, le premier contrôle disait « aucun OP bloqué » — mais le bordereau
+// est parti au contrôle et l'OP est resté « En cours ». Invisible dans la file
+// d'attente ET dans l'écran de retour.
+describe('Maintenance — l\'OP resté en arrière de son bordereau', () => {
+  const lancerLeControle = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
+    return utilisateur;
+  };
+
+  test('il est retrouvé et nommé, alors que son lien est pourtant sain', async () => {
+    mockOpsEnBase = [{ id: 'reste', numero: 'N°0210/BM', statut: 'EN_COURS', sourceId: 'S1', exerciceId: 'E2026', montant: 1000, bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['reste'] }];
+    await lancerLeControle();
+    expect(await screen.findByText(/resté\(s\) en arrière/)).toBeInTheDocument();
+    expect(screen.getByText(/0210/)).toBeInTheDocument();
+  });
+
+  test('la réparation est proposée', async () => {
+    mockOpsEnBase = [{ id: 'reste', numero: 'N°0210/BM', statut: 'EN_COURS', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['reste'] }];
+    const utilisateur = await lancerLeControle();
+    await utilisateur.click(await screen.findByText('Compris'));
+    expect(screen.getByText(/Réparer les 1 OP/)).toBeInTheDocument();
+  });
+
+  test('un OP déjà transmis, lui, n\'est pas signalé', async () => {
+    mockOpsEnBase = [{ id: 'ok', numero: 'N°0211/BM', statut: 'TRANSMIS_CF', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['ok'] }];
+    await lancerLeControle();
+    expect(await screen.findByText(/Aucun OP bloqué/)).toBeInTheDocument();
   });
 });

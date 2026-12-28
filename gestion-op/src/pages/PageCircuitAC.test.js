@@ -21,19 +21,37 @@ const mockRunTransaction = jest.fn();
 // fonction simple — Create React App remet les jest.fn à zéro avant chaque test,
 // ce qui effacerait son comportement ; le jest.fn ne sert qu'à compter les appels.
 let opEnBase = null;
+// Deux usages de la transaction dans cette page, et la doublure sert les deux.
+//
+// Le paiement relit l'OP. Composer un bordereau relit le BORDEREAU : sa liste
+// d'OP est relue avant d'être réécrite, pour ne pas effacer ce qu'un autre
+// poste vient d'y ajouter. On reconnaît l'un de l'autre à la collection visée,
+// et les écritures sur un bordereau vont aux mêmes témoins que le lot — ce que
+// les tests vérifient, les deux écritures ensemble, vaut pour l'un comme pour
+// l'autre.
 const jouerTransaction = async (_db, fn) => {
   mockRunTransaction();
-  return fn({
-    get: async () => ({ exists: () => !!opEnBase, data: () => opEnBase }),
-    update: mockTxUpdate,
+  let surBordereau = false;
+  const resultat = await fn({
+    get: async (ref) => {
+      if (ref?.cible === 'bordereaux') {
+        surBordereau = true;
+        const bt = (mockContexte.bordereaux || []).find(b => b.id === ref.id);
+        return { exists: () => !!bt, id: ref.id, data: () => bt };
+      }
+      return { exists: () => !!opEnBase, data: () => opEnBase };
+    },
+    update: (...a) => (surBordereau ? mockBatchUpdate(...a) : mockTxUpdate(...a)),
   });
+  if (surBordereau) await mockCommit();
+  return resultat;
 };
 
 jest.mock('../firebase', () => ({ db: {}, auth: {} }));
 
 jest.mock('firebase/firestore', () => ({
   collection: (_db, nom) => ({ nom }),
-  doc: (...a) => ({ id: a.length >= 3 ? a[2] : 'nouveau-doc' }),
+  doc: (...a) => ({ id: a.length >= 3 ? a[2] : 'nouveau-doc', cible: a[1]?.nom || a[1] }),
   updateDoc: (...a) => mockUpdateDoc(...a),
   writeBatch: () => ({ set: mockBatchSet, update: mockBatchUpdate, delete: mockBatchDelete, commit: mockCommit }),
   runTransaction: (...a) => jouerTransaction(...a),
