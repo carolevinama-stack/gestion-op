@@ -779,3 +779,48 @@ describe('Maintenance — l\'OP resté en arrière de son bordereau', () => {
     expect(await screen.findByText(/Aucun OP bloqué/)).toBeInTheDocument();
   });
 });
+
+// Le rapport tronquait la liste à dix numéros. Or c'est précisément la liste
+// qui sert : on va vérifier chaque OP dans Consulter OP. Et relancer le
+// contrôle pour voir la suite relirait toute la base.
+describe('Maintenance — le rapport nomme tous les OP concernés', () => {
+  const lancerLeControle = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
+    return utilisateur;
+  };
+
+  test('au-delà de dix, tous les numéros sont listés', async () => {
+    mockOpsEnBase = Array.from({ length: 14 }, (_, i) => ({
+      id: `b${i}`, numero: `N°03${String(i).padStart(2, '0')}/BM`, statut: 'EN_COURS', bordereauCF: 'BT-001',
+    }));
+    mockBordereauxEnBase = [{
+      id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20',
+      opsIds: mockOpsEnBase.map(o => o.id),
+    }];
+    await lancerLeControle();
+    await screen.findByText(/resté\(s\) en arrière/);
+    // Le dernier de la liste est bien là : rien n'est coupé à dix.
+    expect(screen.getByText(/0313/)).toBeInTheDocument();
+  });
+
+  // Savoir QUEL bordereau est en cause évite d'avoir à le chercher.
+  test('chaque OP est donné avec son bordereau et sa date de transmission', async () => {
+    mockOpsEnBase = [{ id: 'b1', numero: 'N°0210/BM', statut: 'EN_COURS', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['b1'] }];
+    await lancerLeControle();
+    expect(await screen.findByText(/0210.*bordereau BT-001/s)).toBeInTheDocument();
+  });
+
+  // Un OP détaché d'un bordereau fantôme : le numéro du bordereau disparu est
+  // la seule trace de ce qui s'est passé.
+  test('un OP détaché est donné avec le bordereau qui a disparu', async () => {
+    mockOpsEnBase = [{ id: 'b1', numero: 'N°0211/BM', statut: 'EN_COURS', bordereauCF: 'BT-FANTOME' }];
+    mockBordereauxEnBase = [];
+    await lancerLeControle();
+    expect(await screen.findByText(/0211.*BT-FANTOME/s)).toBeInTheDocument();
+  });
+});

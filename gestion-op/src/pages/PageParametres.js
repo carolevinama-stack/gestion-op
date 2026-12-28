@@ -83,10 +83,14 @@ const ModalAlert = ({ data, onClose }) => {
   const color = data.type === 'error' ? P.red : isConfirm ? P.gold : P.greenDark;
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', backdropFilter: 'blur(4px)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ background: 'white', borderRadius: 16, padding: 24, width: 400, boxShadow: '0 20px 50px rgba(0,0,0,.2)', textAlign: 'center', animation: 'fadeIn 0.2s ease' }}>
+      {/* Les rapports de contrôle nomment chaque OP concerné, un par ligne :
+          la fenêtre doit pouvoir les contenir tous. Sans hauteur maximale ni
+          défilement, une liste un peu longue sortait de l'écran — avec le
+          bouton de confirmation. */}
+      <div style={{ background: 'white', borderRadius: 16, padding: 24, width: 400, maxWidth: 'calc(100vw - 32px)', maxHeight: 'calc(100vh - 48px)', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(0,0,0,.2)', textAlign: 'center', animation: 'fadeIn 0.2s ease' }}>
         <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'center' }}>{data.type === 'error' ? I.alertCircle(P.red, 48) : I.alertCircle(color, 48)}</div>
         <h3 style={{ color: P.text, margin: '0 0 12px', fontSize: 18, fontWeight: 800 }}>{data.title}</h3>
-        <p style={{ color: P.textSec, fontSize: 14, marginBottom: 24, whiteSpace: 'pre-line', lineHeight: 1.5 }}>{data.message}</p>
+        <p style={{ color: P.textSec, fontSize: 14, marginBottom: 24, whiteSpace: 'pre-line', lineHeight: 1.5, overflowY: 'auto', textAlign: 'left', flex: '1 1 auto', minHeight: 0 }}>{data.message}</p>
         {(data.showInput || data.showPwd) && (
           <div style={{ marginBottom: 24, textAlign: 'left' }}>
             {data.inputLabel && <Label>{data.inputLabel}</Label>}
@@ -486,7 +490,7 @@ const TabMaintenance = () => {
 
       const entete = `Base contrôlée : ${r.nbOps} OP et ${r.nbBordereaux} bordereaux, tous exercices confondus.\n\n`;
       const reserve = r.bordereauxIncomplets.length
-        ? `\n\n${r.bordereauxIncomplets.length} bordereau(x) annonce(nt) un OP qui n'existe plus : ${r.bordereauxIncomplets.map(x => x.bordereau.numero).slice(0, 8).join(', ')}. Cela ne bloque aucun OP, mais fausse le nombre et le total affichés sur ces bordereaux.`
+        ? `\n\n${r.bordereauxIncomplets.length} bordereau(x) annonce(nt) un OP qui n'existe plus : ${r.bordereauxIncomplets.map(x => x.bordereau.numero).join(', ')}. Cela ne bloque aucun OP, mais fausse le nombre et le total affichés sur ces bordereaux.`
         : '';
 
       if (r.total === 0) {
@@ -497,14 +501,25 @@ const TabMaintenance = () => {
         return;
       }
 
+      // Le rapport nomme TOUS les OP concernés, un par ligne, avec le
+      // bordereau en cause : c'est ce qu'il faut pour aller les vérifier un
+      // par un dans Consulter OP. Une liste tronquée obligerait à relancer le
+      // contrôle pour voir la suite — et chaque contrôle relit la base.
+      const PLAFOND_LISTE = 60;
+      const enumerer = (lignes) => lignes.slice(0, PLAFOND_LISTE).map(l => `    ${l}`).join('\n')
+        + (lignes.length > PLAFOND_LISTE ? `\n    … et ${lignes.length - PLAFOND_LISTE} autre(s)` : '');
+
       const decrireDesaccord = (circuit, nom) => circuit.desaccordes.length === 0 ? '' :
         `• Circuit ${nom} : ${circuit.desaccordes.length} OP resté(s) en arrière de leur bordereau\n`
-        + `  Ils figurent bien sur un bordereau déjà transmis, mais ont gardé le statut d'avant la transmission : ${circuit.desaccordes.map(d => formatNumeroOp(d.op.numero)).slice(0, 10).join(', ')}\n`;
+        + `  Ils figurent bien sur un bordereau déjà transmis, mais ont gardé le statut d'avant la transmission.\n`
+        + enumerer(circuit.desaccordes.map(d =>
+          `${formatNumeroOp(d.op.numero)} — bordereau ${d.bordereau?.numero || '?'}, transmis le ${d.bordereau?.dateTransmission ? formatDate(d.bordereau.dateTransmission) : '?'}`))
+        + '\n';
 
       const decrire = (circuit, nom) => circuit.bloques.length === 0 ? '' :
         `• Circuit ${nom} : ${circuit.bloques.length} OP bloqué(s)\n`
-        + (circuit.disparus.length ? `  - ${circuit.disparus.length} porte(nt) un bordereau qui n'existe plus : ${circuit.disparus.map(o => formatNumeroOp(o.numero)).slice(0, 10).join(', ')}\n` : '')
-        + (circuit.nonListes.length ? `  - ${circuit.nonListes.length} ne figure(nt) pas sur le bordereau qu'ils portent : ${circuit.nonListes.map(o => formatNumeroOp(o.numero)).slice(0, 10).join(', ')}\n` : '')
+        + (circuit.disparus.length ? `  - ${circuit.disparus.length} porte(nt) un bordereau qui n'existe plus :\n${enumerer(circuit.disparus.map(o => `${formatNumeroOp(o.numero)} — bordereau ${(nom === 'CF' ? o.bordereauCF : o.bordereauAC) || '?'}`))}\n` : '')
+        + (circuit.nonListes.length ? `  - ${circuit.nonListes.length} ne figure(nt) pas sur le bordereau qu'ils portent :\n${enumerer(circuit.nonListes.map(o => `${formatNumeroOp(o.numero)} — bordereau ${(nom === 'CF' ? o.bordereauCF : o.bordereauAC) || '?'}`))}\n` : '')
         + (circuit.aVoir.length ? `  - dont ${circuit.aVoir.length} ont déjà avancé dans le circuit : à regarder un par un, la réparation n'y touchera pas\n` : '');
 
       setBloques(r);
@@ -563,7 +578,10 @@ const TabMaintenance = () => {
           }));
           setBloques(null);
           notify('success', 'OP réparés',
-            `${journal.length} OP ont retrouvé leur place. Ils réapparaissent dans le circuit : dans la file d'attente pour ceux qui ont été détachés, dans l'écran de retour pour ceux qui sont partis avec leur bordereau.`);
+            `${journal.length} OP ont retrouvé leur place :\n\n`
+            + journal.map(({ op, details }) => `• ${formatNumeroOp(op.numero)} — ${details}`).join('\n')
+            + `\n\nIls réapparaissent dans le circuit : dans la file d'attente pour ceux qui ont été détachés, dans l'écran de retour pour ceux qui sont partis avec leur bordereau.\n\n`
+            + `Chaque réparation est inscrite au journal.`);
         } catch (e) {
           notify('error', 'Erreur', `Libération impossible : ${e.message}`);
         }
