@@ -13,9 +13,11 @@ const EnteteTriable = ({ colonne, libelle, tri, setTri, style, couleur = '#C5961
     <th style={{ ...style, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}
       title={`Trier par ${libelle.toLowerCase()}`}
       onClick={() => setTri(triSuivant(tri, colonne))}>
-      <span style={{ color: actif ? couleur : undefined }}>{libelle}</span>
-      <span aria-hidden="true" style={{ marginLeft: 4, opacity: actif ? 1 : 0.25, color: actif ? couleur : undefined }}>
-        {actif && tri.sens === 'desc' ? '▼' : '▲'}
+      <span style={{ color: actif ? couleur : undefined, textDecoration: actif ? 'underline' : undefined }}>{libelle}</span>
+      {/* La flèche reste visible même sur une colonne non triée : c'est elle
+          qui dit que la colonne EST triable. Discrète, mais pas invisible. */}
+      <span aria-hidden="true" style={{ marginLeft: 4, fontSize: 9, opacity: actif ? 1 : 0.45, color: actif ? couleur : '#9e9e9e' }}>
+        {actif ? (tri.sens === 'desc' ? '▼' : '▲') : '⇅'}
       </span>
     </th>
   );

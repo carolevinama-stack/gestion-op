@@ -150,3 +150,32 @@ describe('Ce que l\'écran a besoin de savoir', () => {
     expect(filtresActifs({ ...FILTRES_VIDES, numero: '   ' })).toBe(false);
   });
 });
+
+// Les champs de filtre débordaient d'une vingtaine de pixels sur la colonne
+// voisine : la largeur de 100 % s'ajoutait au rembourrage et à la bordure. Les
+// pages de circuit n'ont pas la règle générale que portent les écrans de
+// saisie, d'où ce garde-fou sur le composant lui-même.
+describe('La barre de filtres ne déborde pas de ses colonnes', () => {
+  const source = require('fs').readFileSync(require('path').join(__dirname, '../components/FiltresOps.js'), 'utf8');
+
+  test('les champs comptent leur bordure dans leur largeur', () => {
+    expect(source).toMatch(/boxSizing: 'border-box'/);
+  });
+
+  test('et ne dépassent jamais leur colonne', () => {
+    expect(source).toMatch(/maxWidth: '100%'/);
+  });
+});
+
+// Sans flèche, rien ne distingue une colonne triable d'une colonne ordinaire.
+describe('Une colonne triable se voit', () => {
+  const source = require('fs').readFileSync(require('path').join(__dirname, '../components/EnteteTriable.js'), 'utf8');
+
+  test('une marque reste visible sur une colonne non triée', () => {
+    expect(source).toMatch(/⇅/);
+  });
+
+  test('et la colonne triée se distingue des autres', () => {
+    expect(source).toMatch(/textDecoration: actif/);
+  });
+});

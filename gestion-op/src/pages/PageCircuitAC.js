@@ -925,7 +925,7 @@ if(isNaN(m) || m === 0) { notify("error", "Erreur", "Veuillez saisir un montant 
 
       {subTabAC==='PAIEMENT' && <div style={crd}>
         <h3 style={{margin:'0 0 6px',color:P.gold,fontSize:15}}>Paiements ({opsTransmisAC.length})</h3>
-        <p style={{fontSize:12,color:P.textMuted,marginBottom:16}}>Cliquez sur un OP pour gérer son paiement ou son rejet.</p>
+        <p style={{fontSize:12,color:P.textMuted,marginBottom:16}}>Cliquez sur un OP pour gérer son paiement ou son rejet. Cliquez sur un titre de colonne pour trier.</p>
         <FiltresOps ops={opsTransmisAC} filtres={filtresRetour} setFiltres={setFiltresRetour}
           couleur={P.gold} nbAffiches={transmisACFiltres.length} nbTotal={opsTransmisAC.length} />
         {transmisACFiltres.length===0?<Empty text="Aucun OP"/>:

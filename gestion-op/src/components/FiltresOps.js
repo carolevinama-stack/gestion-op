@@ -13,15 +13,20 @@ const FiltresOps = ({ ops, filtres, setFiltres, couleur = '#C5961F', nbAffiches,
   const changer = (champ) => (e) => setFiltres({ ...filtres, [champ]: e.target.value });
   const actifs = filtresActifs(filtres);
 
+  // boxSizing est indispensable : sans lui, la largeur de 100 % s'ajoute au
+  // rembourrage et à la bordure, et chaque champ déborde d'une vingtaine de
+  // pixels sur la colonne voisine. Les pages de circuit n'ont pas la règle
+  // générale que portent les écrans de saisie.
   const champ = {
     padding: '8px 10px', borderRadius: 8, border: '1.5px solid #e0e0e0',
-    fontSize: 13, background: '#fff', color: '#000', minWidth: 0, width: '100%',
+    fontSize: 13, background: '#fff', color: '#000', minWidth: 0,
+    width: '100%', boxSizing: 'border-box', maxWidth: '100%', display: 'block',
   };
   const etiquette = { display: 'block', fontSize: 10, fontWeight: 700, color: '#7a7a7a', marginBottom: 4, letterSpacing: 0.4 };
 
   return (
     <div style={{ marginBottom: 14, padding: 12, border: '1px solid #e8e8e8', borderRadius: 10, background: '#FAFAF8' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px 14px' }}>
         <div>
           <label style={etiquette} htmlFor="filtre-numero">N° OP</label>
           <input id="filtre-numero" type="text" value={filtres.numero} onChange={changer('numero')} placeholder="0210" style={champ} />

@@ -828,7 +828,7 @@ const PageCircuitCF = () => {
 
       {subTabCF==='RETOUR' && <div style={crd}>
         <h3 style={{margin:'0 0 6px',color:P.gold,fontSize:15}}>OP transmis au CF ({opsTransmisCF.length})</h3>
-        <p style={{fontSize:12,color:P.textMuted,marginBottom:16}}>Sélectionnez puis cliquez Retour CF.</p>
+        <p style={{fontSize:12,color:P.textMuted,marginBottom:16}}>Sélectionnez puis cliquez Retour CF. Cliquez sur un titre de colonne pour trier.</p>
         <FiltresOps ops={opsTransmisCF} filtres={filtresRetour} setFiltres={setFiltresRetour}
           couleur={P.gold} nbAffiches={transmisCFFiltres.length} nbTotal={opsTransmisCF.length} />
         {transmisCFFiltres.length===0?<Empty text="Aucun OP"/>:
