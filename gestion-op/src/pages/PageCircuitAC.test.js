@@ -21,12 +21,30 @@ const mockRunTransaction = jest.fn();
 // fonction simple — Create React App remet les jest.fn à zéro avant chaque test,
 // ce qui effacerait son comportement ; le jest.fn ne sert qu'à compter les appels.
 let opEnBase = null;
+// Deux usages de la transaction dans cette page, et la doublure sert les deux.
+//
+// Le paiement relit l'OP. Composer un bordereau relit le BORDEREAU : sa liste
+// d'OP est relue avant d'être réécrite, pour ne pas effacer ce qu'un autre
+// poste vient d'y ajouter. On reconnaît l'un de l'autre à la collection visée,
+// et les écritures sur un bordereau vont aux mêmes témoins que le lot — ce que
+// les tests vérifient, les deux écritures ensemble, vaut pour l'un comme pour
+// l'autre.
 const jouerTransaction = async (_db, fn) => {
   mockRunTransaction();
-  return fn({
-    get: async () => ({ exists: () => !!opEnBase, data: () => opEnBase }),
-    update: mockTxUpdate,
+  let surBordereau = false;
+  const resultat = await fn({
+    get: async (ref) => {
+      if (ref?.cible === 'bordereaux') {
+        surBordereau = true;
+        const bt = (mockContexte.bordereaux || []).find(b => b.id === ref.id);
+        return { exists: () => !!bt, id: ref.id, data: () => bt };
+      }
+      return { exists: () => !!opEnBase, data: () => opEnBase };
+    },
+    update: (...a) => (surBordereau ? mockBatchUpdate(...a) : mockTxUpdate(...a)),
   });
+  if (surBordereau) await mockCommit();
+  return resultat;
 };
 
 
@@ -34,7 +52,7 @@ const jouerTransaction = async (_db, fn) => {
 jest.mock('../db', () => ({
   db: {},
   collection: (_db, nom) => ({ nom }),
-  doc: (...a) => ({ id: a.length >= 3 ? a[2] : 'nouveau-doc' }),
+  doc: (...a) => ({ id: a.length >= 3 ? a[2] : 'nouveau-doc', cible: a[1]?.nom || a[1] }),
   updateDoc: (...a) => mockUpdateDoc(...a),
   writeBatch: () => ({ set: mockBatchSet, update: mockBatchUpdate, delete: mockBatchDelete, commit: mockCommit }),
   runTransaction: (...a) => jouerTransaction(...a),
@@ -577,5 +595,64 @@ describe('Circuit AC — l\'aperçu du bordereau', () => {
     await userEvent.click(screen.getByText('Imprimer'));
     expect(fausseFenetre.document.write).toHaveBeenCalled();
     ouvrirFenetre.mockRestore();
+  });
+});
+
+// Une seule case de recherche cherchait le même texte dans plusieurs champs à
+// la fois : retrouver un OP précis dans une liste longue, ou traiter d'abord
+// les gros montants, demandait de faire défiler. Les critères sont désormais
+// séparés, et les colonnes se trient.
+describe('Circuit AC — filtrer et trier l\'écran de retour', () => {
+  const allerAuRetour = async () => {
+    render(<PageCircuitAC />);
+    await allerA('Paiement');
+  };
+
+  const numerosAffiches = () => screen.getAllByText(/N° ?\d{4}/).map(e => e.textContent.trim());
+
+  test('les cinq critères sont proposés', async () => {
+    await allerAuRetour();
+    expect(screen.getByLabelText('N° OP')).toBeInTheDocument();
+    expect(screen.getByLabelText('TYPE')).toBeInTheDocument();
+    expect(screen.getByLabelText('BÉNÉFICIAIRE')).toBeInTheDocument();
+    expect(screen.getByLabelText('MONTANT MIN')).toBeInTheDocument();
+    expect(screen.getByLabelText('MONTANT MAX')).toBeInTheDocument();
+  });
+
+  test('filtrer par numéro restreint la liste', async () => {
+    await allerAuRetour();
+    const avant = numerosAffiches().length;
+    await userEvent.type(screen.getByLabelText('N° OP'), numerosAffiches()[0].replace(/\D/g, '').slice(0, 4));
+    expect(numerosAffiches().length).toBeLessThanOrEqual(avant);
+    expect(numerosAffiches().length).toBeGreaterThan(0);
+  });
+
+  // Une liste vide doit se distinguer d'une absence d'OP : sinon on croit que
+  // le circuit est vide alors que le critère est trop étroit.
+  test('un filtre sans résultat le dit, et s\'efface', async () => {
+    await allerAuRetour();
+    await userEvent.type(screen.getByLabelText('N° OP'), 'ZZZZ');
+    expect(screen.getByText('Aucun OP')).toBeInTheDocument();
+    expect(screen.getByText('Effacer les filtres')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Effacer les filtres'));
+    expect(screen.queryByText('Aucun OP')).not.toBeInTheDocument();
+  });
+
+  test('le nombre affiché est rappelé dès qu\'un filtre est actif', async () => {
+    await allerAuRetour();
+    expect(screen.queryByText(/OP affiché/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('N° OP'), '0');
+    expect(screen.getByText(/OP affiché/)).toBeInTheDocument();
+  });
+
+  test('cliquer une colonne la trie, puis inverse le sens', async () => {
+    await allerAuRetour();
+    // On trie sur le numéro : il est unique, donc l'inversion est exacte.
+    // Deux OP de même montant resteraient dans le même ordre relatif.
+    const entete = screen.getByTitle('Trier par n° op');
+    await userEvent.click(entete);
+    const croissant = numerosAffiches();
+    await userEvent.click(entete);
+    expect(numerosAffiches()).toEqual([...croissant].reverse());
   });
 });

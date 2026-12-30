@@ -61,7 +61,7 @@ jest.mock('../db', () => ({
   getDocs: (ref) => {
     const parCollection = {
       ops: mockOpsEnBase,
-      bordereaux: [{ numero: 'BT-001', type: 'CF' }],
+      bordereaux: mockBordereauxEnBase,
       users: [{ nom: 'Testeuse', email: 't@x.y', role: 'ADMIN' }],
       journal: [{ date: '2026-01-01', action: 'CREATION' }],
       sources: [{ sigle: 'BM', nom: 'Banque Mondiale' }],
@@ -106,6 +106,8 @@ const OPS_DU_CONTEXTE = [
 
 // La base, elle, contient en plus les archives de l'exercice clos. Les numéros
 // portent le sigle de la source : c'est le format que lit maxNumeroExistant.
+let mockBordereauxEnBase = [{ numero: 'BT-001', type: 'CF' }];
+
 const OPS_DE_LA_BASE = [
   ...OPS_DU_CONTEXTE,
   { id: 'op3', numero: 'N°0101/BM', type: 'DEFINITIF', statut: 'ARCHIVE', sourceId: 'S1', exerciceId: 'E2025', montant: 5000,
@@ -159,6 +161,7 @@ const lancerLaSauvegarde = async () => {
 
 beforeEach(() => {
   mockOpsEnBase = OPS_DE_LA_BASE;
+  mockBordereauxEnBase = [{ numero: 'BT-001', type: 'CF' }];
   mockFeuilles = {};
   mockFichierEcrit = null;
   mockEcritures = [];
@@ -304,6 +307,8 @@ describe('Maintenance — contrôler les OP de rejet', () => {
     render(<PageParametres />);
     await utilisateur.click(screen.getByText('Maintenance'));
     await utilisateur.click(screen.getByText('Contrôler les rejets'));
+    // Le contrôle annonce d'abord ce qu'il va lire : on confirme.
+    await utilisateur.click(await screen.findByText('Confirmer'));
   };
 
   test('une base saine est annoncée comme saine', async () => {
@@ -366,6 +371,7 @@ describe('Maintenance — contrôler les OP de rejet', () => {
 
   test('le contrôle annonce combien d\'OP il a examinés', async () => {
     mockOpsEnBase = OPS_DE_LA_BASE;
+  mockBordereauxEnBase = [{ numero: 'BT-001', type: 'CF' }];
     await lancerLeControle();
     expect((await screen.findByText(/Base contrôlée/)).textContent).toMatch(/4 OP au total/);
   });
@@ -642,5 +648,223 @@ describe('Maintenance — ce que l\'application a lu', () => {
     await utilisateur.click(screen.getByText('Maintenance'));
     expect(screen.getByText(/DONT FACTURÉS/)).toBeInTheDocument();
     expect(screen.getByText(/DONT GRATUITS/)).toBeInTheDocument();
+  });
+});
+
+// Un OP s'est retrouvé bloqué dans le circuit CF après une modification de
+// bordereau : absent de la file d'attente (il portait un numéro de bordereau)
+// et absent du bordereau (qui ne le listait pas). Rien à l'écran ne le
+// signalait. Cette carte les retrouve.
+describe('Maintenance — contrôler le lien OP / bordereau', () => {
+  const lancerLeControle = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
+  };
+
+  test('un OP portant un bordereau qui n\'existe plus est retrouvé et nommé', async () => {
+    mockOpsEnBase = [
+      ...OPS_DE_LA_BASE,
+      { id: 'bloque', numero: 'N°0199/BM', statut: 'EN_COURS', sourceId: 'S1', exerciceId: 'E2026', montant: 1000, bordereauCF: 'BT-CF-DISPARU' },
+    ];
+    await lancerLeControle();
+    expect(await screen.findByText('Contrôle des bordereaux')).toBeInTheDocument();
+    expect(screen.getByText(/0199/)).toBeInTheDocument();
+    expect(screen.getByText(/bordereau qui n'existe plus/)).toBeInTheDocument();
+  });
+
+  // Le bouton de réparation n'existe pas tant que le contrôle n'a rien trouvé :
+  // on ne propose pas d'écrire en base sans raison.
+  test('la réparation n\'est proposée qu\'après avoir trouvé quelque chose', async () => {
+    mockOpsEnBase = OPS_DE_LA_BASE;
+  mockBordereauxEnBase = [{ numero: 'BT-001', type: 'CF' }];
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    expect(screen.queryByText(/Libérer les/)).not.toBeInTheDocument();
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
+    await screen.findByText('Contrôle des bordereaux');
+    expect(screen.queryByText(/Libérer les/)).not.toBeInTheDocument();
+  });
+
+  // Le contrôle lit, il n'écrit pas : c'est ce qui permet de le lancer sans
+  // crainte sur une base de production.
+  test('le contrôle n\'écrit rien en base', async () => {
+    mockOpsEnBase = [
+      ...OPS_DE_LA_BASE,
+      { id: 'bloque', numero: 'N°0199/BM', statut: 'EN_COURS', bordereauCF: 'BT-CF-DISPARU' },
+    ];
+    await lancerLeControle();
+    await screen.findByText('Contrôle des bordereaux');
+    expect(mockEcritures).toHaveLength(0);
+  });
+
+  test('une base saine est annoncée comme telle', async () => {
+    mockOpsEnBase = [{ id: 'op1', numero: 'N°0001/BM', statut: 'EN_COURS' }];
+    await lancerLeControle();
+    expect(await screen.findByText(/Aucun OP bloqué/)).toBeInTheDocument();
+  });
+});
+
+// Le quota quotidien de lectures a été dépassé quatre fois. Ces deux contrôles
+// relisent des collections entières : la dépense est annoncée AVANT d'être
+// faite, et un clic de curiosité ne coûte rien.
+describe('Maintenance — les contrôles annoncent ce qu\'ils vont lire', () => {
+  const ouvrirMaintenance = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    return utilisateur;
+  };
+
+  test('le contrôle des bordereaux prévient avant de lire', async () => {
+    const utilisateur = await ouvrirMaintenance();
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    expect(await screen.findByText(/quelques milliers de lectures/)).toBeInTheDocument();
+  });
+
+  // Renoncer ne doit rien coûter : sans confirmation, aucune lecture, donc
+  // aucun rapport.
+  test('renoncer ne lance aucune lecture', async () => {
+    mockOpsEnBase = [{ id: 'bloque', numero: 'N°0199/BM', statut: 'EN_COURS', bordereauCF: 'BT-CF-DISPARU' }];
+    const utilisateur = await ouvrirMaintenance();
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(screen.getByText('Annuler'));
+    // Aucun rapport, donc aucune lecture : le texte de la carte est toujours
+    // le seul présent.
+    expect(screen.queryByText('Contrôle des bordereaux')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Libérer les/)).not.toBeInTheDocument();
+  });
+
+  test('le contrôle des rejets prévient aussi', async () => {
+    const utilisateur = await ouvrirMaintenance();
+    await utilisateur.click(screen.getByText('Contrôler les rejets'));
+    expect(await screen.findByText(/quelques milliers de lectures/)).toBeInTheDocument();
+  });
+});
+
+// Le cas réellement rencontré : l'OP figure bien sur son bordereau — le lien
+// est sain, le premier contrôle disait « aucun OP bloqué » — mais le bordereau
+// est parti au contrôle et l'OP est resté « En cours ». Invisible dans la file
+// d'attente ET dans l'écran de retour.
+describe('Maintenance — l\'OP resté en arrière de son bordereau', () => {
+  const lancerLeControle = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
+    return utilisateur;
+  };
+
+  test('il est retrouvé et nommé, alors que son lien est pourtant sain', async () => {
+    mockOpsEnBase = [{ id: 'reste', numero: 'N°0210/BM', statut: 'EN_COURS', sourceId: 'S1', exerciceId: 'E2026', montant: 1000, bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['reste'] }];
+    await lancerLeControle();
+    expect(await screen.findByText(/resté\(s\) en arrière/)).toBeInTheDocument();
+    expect(screen.getByText(/0210/)).toBeInTheDocument();
+  });
+
+  test('la réparation est proposée', async () => {
+    mockOpsEnBase = [{ id: 'reste', numero: 'N°0210/BM', statut: 'EN_COURS', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['reste'] }];
+    const utilisateur = await lancerLeControle();
+    await utilisateur.click(await screen.findByText('Compris'));
+    expect(screen.getByText(/Réparer les 1 OP/)).toBeInTheDocument();
+  });
+
+  test('un OP déjà transmis, lui, n\'est pas signalé', async () => {
+    mockOpsEnBase = [{ id: 'ok', numero: 'N°0211/BM', statut: 'TRANSMIS_CF', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['ok'] }];
+    await lancerLeControle();
+    expect(await screen.findByText(/Aucun OP bloqué/)).toBeInTheDocument();
+  });
+});
+
+// Le rapport tronquait la liste à dix numéros. Or c'est précisément la liste
+// qui sert : on va vérifier chaque OP dans Consulter OP. Et relancer le
+// contrôle pour voir la suite relirait toute la base.
+describe('Maintenance — le rapport nomme tous les OP concernés', () => {
+  const lancerLeControle = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
+    return utilisateur;
+  };
+
+  test('au-delà de dix, tous les numéros sont listés', async () => {
+    mockOpsEnBase = Array.from({ length: 14 }, (_, i) => ({
+      id: `b${i}`, numero: `N°03${String(i).padStart(2, '0')}/BM`, statut: 'EN_COURS', bordereauCF: 'BT-001',
+    }));
+    mockBordereauxEnBase = [{
+      id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20',
+      opsIds: mockOpsEnBase.map(o => o.id),
+    }];
+    await lancerLeControle();
+    await screen.findByText(/resté\(s\) en arrière/);
+    // Le dernier de la liste est bien là : rien n'est coupé à dix.
+    expect(screen.getByText(/0313/)).toBeInTheDocument();
+  });
+
+  // Savoir QUEL bordereau est en cause évite d'avoir à le chercher.
+  test('chaque OP est donné avec son bordereau et sa date de transmission', async () => {
+    mockOpsEnBase = [{ id: 'b1', numero: 'N°0210/BM', statut: 'EN_COURS', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['b1'] }];
+    await lancerLeControle();
+    expect(await screen.findByText(/0210.*bordereau BT-001/s)).toBeInTheDocument();
+  });
+
+  // Un OP détaché d'un bordereau fantôme : le numéro du bordereau disparu est
+  // la seule trace de ce qui s'est passé.
+  test('un OP détaché est donné avec le bordereau qui a disparu', async () => {
+    mockOpsEnBase = [{ id: 'b1', numero: 'N°0211/BM', statut: 'EN_COURS', bordereauCF: 'BT-FANTOME' }];
+    mockBordereauxEnBase = [];
+    await lancerLeControle();
+    expect(await screen.findByText(/0211.*BT-FANTOME/s)).toBeInTheDocument();
+  });
+});
+
+// Un numéro seul ne dit pas de quel OP il s'agit. Le rapport donne donc aussi
+// le bénéficiaire et le montant — de quoi reconnaître l'OP sans l'ouvrir.
+describe('Maintenance — chaque OP du rapport est identifiable', () => {
+  const lancerLeControle = async () => {
+    const utilisateur = userEvent.setup();
+    render(<PageParametres />);
+    await utilisateur.click(screen.getByText('Maintenance'));
+    await utilisateur.click(screen.getByText('Contrôler les bordereaux'));
+    await utilisateur.click(await screen.findByText('Confirmer'));
+    return utilisateur;
+  };
+
+  test('numéro, bénéficiaire et montant sont donnés ensemble', async () => {
+    mockOpsEnBase = [{ id: 'b1', numero: 'N°0210/BM', beneficiaireNom: 'ENTREPRISE ALPHA', montant: 250000, statut: 'EN_COURS', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', statut: 'ENVOYE', dateTransmission: '2026-12-20', opsIds: ['b1'] }];
+    await lancerLeControle();
+    const rapport = await screen.findByText(/resté\(s\) en arrière/);
+    expect(rapport.textContent).toMatch(/0210/);
+    expect(rapport.textContent).toMatch(/ENTREPRISE ALPHA/);
+    expect(rapport.textContent).toMatch(/250/);
+  });
+
+  // Un OP sans numéro ne doit pas produire une ligne muette.
+  test('un OP sans numéro est tout de même désigné', async () => {
+    mockOpsEnBase = [{ id: 'b1', statut: 'EN_COURS', bordereauCF: 'BT-FANTOME' }];
+    mockBordereauxEnBase = [];
+    await lancerLeControle();
+    expect((await screen.findByText(/bordereau disparu/)).textContent).toMatch(/sans numéro/);
+  });
+
+  // Les OP annoncés par un bordereau mais absents de la base : seul leur
+  // identifiant subsiste, et il doit être donné.
+  test('un bordereau incomplet nomme les OP qui lui manquent', async () => {
+    mockOpsEnBase = [{ id: 'b1', numero: 'N°0210/BM', statut: 'EN_COURS', bordereauCF: 'BT-001' }];
+    mockBordereauxEnBase = [{ id: 'bt1', numero: 'BT-001', type: 'CF', opsIds: ['b1', 'op-efface'] }];
+    await lancerLeControle();
+    expect((await screen.findByText(/OP introuvable/)).textContent).toMatch(/op-efface/);
   });
 });

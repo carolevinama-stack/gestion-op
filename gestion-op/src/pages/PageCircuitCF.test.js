@@ -39,6 +39,25 @@ jest.mock('../db', () => ({
     return {};
   },
   writeBatch: () => ({ set: mockBatchSet, update: mockBatchUpdate, delete: mockBatchDelete, commit: mockCommit }),
+  // Composer un bordereau passe par une transaction : la liste de ses OP est
+  // RELUE avant d'être réécrite, pour ne pas effacer ce qu'un autre poste
+  // vient d'y ajouter. La doublure relit donc le bordereau du contexte, et
+  // dirige les écritures vers les mêmes témoins que le lot : ce que les tests
+  // vérifient — les deux écritures ensemble — vaut pour l'un comme pour
+  // l'autre.
+  runTransaction: async (_db, calcul) => {
+    const resultat = await calcul({
+      get: async (ref) => {
+        const bt = mockContexte.bordereaux.find(b => b.id === ref.id);
+        return { exists: () => !!bt, id: ref.id, data: () => bt };
+      },
+      set: mockBatchSet,
+      update: mockBatchUpdate,
+      delete: mockBatchDelete,
+    });
+    await mockCommit();
+    return resultat;
+  },
 }));
 
 jest.mock('../utils/journal', () => ({
@@ -735,5 +754,102 @@ describe('Circuit CF — l\'aperçu du bordereau', () => {
     await userEvent.click(screen.getByText('Imprimer'));
     expect(fausseFenetre.document.write).toHaveBeenCalled();
     ouvrirFenetre.mockRestore();
+  });
+});
+
+// Le défaut vécu : un OP ajouté à un bordereau DÉJÀ TRANSMIS ne recevait que
+// le numéro du bordereau, pas le statut. Il restait « En cours » sur un
+// bordereau parti — donc absent de la file d'attente (il porte un bordereau)
+// ET de l'écran de retour (il n'est pas transmis). Il figurait pourtant bien
+// sur le bordereau, et la Liste des OP l'affichait « En cours ».
+describe('Circuit CF — un OP rejoint un bordereau dans l\'état du bordereau', () => {
+  const ouvrirLeBordereau = async () => {
+    mockGetDocs.mockImplementation(async () => ({ docs: ops().map(o => ({ id: o.id, data: () => o })) }));
+    await allerA('Bordereaux');
+    await userEvent.click(screen.getByTitle('Modifier'));
+    await screen.findByText(/Gestion Bordereau CF/);
+  };
+
+  test('sur un bordereau déjà transmis, l\'OP part avec lui, à sa date', async () => {
+    render(<PageCircuitCF />);
+    await ouvrirLeBordereau();
+    await userEvent.click(screen.getAllByTitle('Ajouter')[0]);
+    await waitFor(() => expect(mockCommit).toHaveBeenCalled());
+
+    const ecritures = mockBatchUpdate.mock.calls.map(([ref, data]) => ({ id: ref.id, ...data }));
+    const ecritureOp = ecritures.find(e => e.id !== 'bt3');
+    // Le bordereau bt3 est ENVOYÉ, transmis le 2026-03-10.
+    expect(ecritureOp).toMatchObject({ statut: 'TRANSMIS_CF', dateTransmissionCF: '2026-03-10' });
+  });
+
+  // La relecture du bordereau dans la transaction : le numéro écrit sur l'OP
+  // vient de la base, pas de la copie affichée.
+  test('le numéro posé sur l\'OP est celui du bordereau relu', async () => {
+    render(<PageCircuitCF />);
+    await ouvrirLeBordereau();
+    await userEvent.click(screen.getAllByTitle('Ajouter')[0]);
+    await waitFor(() => expect(mockCommit).toHaveBeenCalled());
+
+    const ecritures = mockBatchUpdate.mock.calls.map(([ref, data]) => ({ id: ref.id, ...data }));
+    expect(ecritures.find(e => e.id !== 'bt3')).toMatchObject({ bordereauCF: 'BT-CF-0003/PIF2-SP/2026' });
+  });
+});
+
+// Une seule case de recherche cherchait le même texte dans plusieurs champs à
+// la fois : retrouver un OP précis dans une liste longue, ou traiter d'abord
+// les gros montants, demandait de faire défiler. Les critères sont désormais
+// séparés, et les colonnes se trient.
+describe('Circuit CF — filtrer et trier l\'écran de retour', () => {
+  const allerAuRetour = async () => {
+    render(<PageCircuitCF />);
+    await allerA('Retour CF');
+  };
+
+  const numerosAffiches = () => screen.getAllByText(/N° ?\d{4}/).map(e => e.textContent.trim());
+
+  test('les cinq critères sont proposés', async () => {
+    await allerAuRetour();
+    expect(screen.getByLabelText('N° OP')).toBeInTheDocument();
+    expect(screen.getByLabelText('TYPE')).toBeInTheDocument();
+    expect(screen.getByLabelText('BÉNÉFICIAIRE')).toBeInTheDocument();
+    expect(screen.getByLabelText('MONTANT MIN')).toBeInTheDocument();
+    expect(screen.getByLabelText('MONTANT MAX')).toBeInTheDocument();
+  });
+
+  test('filtrer par numéro restreint la liste', async () => {
+    await allerAuRetour();
+    const avant = numerosAffiches().length;
+    await userEvent.type(screen.getByLabelText('N° OP'), numerosAffiches()[0].replace(/\D/g, '').slice(0, 4));
+    expect(numerosAffiches().length).toBeLessThanOrEqual(avant);
+    expect(numerosAffiches().length).toBeGreaterThan(0);
+  });
+
+  // Une liste vide doit se distinguer d'une absence d'OP : sinon on croit que
+  // le circuit est vide alors que le critère est trop étroit.
+  test('un filtre sans résultat le dit, et s\'efface', async () => {
+    await allerAuRetour();
+    await userEvent.type(screen.getByLabelText('N° OP'), 'ZZZZ');
+    expect(screen.getByText('Aucun OP')).toBeInTheDocument();
+    expect(screen.getByText('Effacer les filtres')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Effacer les filtres'));
+    expect(screen.queryByText('Aucun OP')).not.toBeInTheDocument();
+  });
+
+  test('le nombre affiché est rappelé dès qu\'un filtre est actif', async () => {
+    await allerAuRetour();
+    expect(screen.queryByText(/OP affiché/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('N° OP'), '0');
+    expect(screen.getByText(/OP affiché/)).toBeInTheDocument();
+  });
+
+  test('cliquer une colonne la trie, puis inverse le sens', async () => {
+    await allerAuRetour();
+    // On trie sur le numéro : il est unique, donc l'inversion est exacte.
+    // Deux OP de même montant resteraient dans le même ordre relatif.
+    const entete = screen.getByTitle('Trier par n° op');
+    await userEvent.click(entete);
+    const croissant = numerosAffiches();
+    await userEvent.click(entete);
+    expect(numerosAffiches()).toEqual([...croissant].reverse());
   });
 });

@@ -16,6 +16,10 @@ import { enregistrerJournal, nomUtilisateurJournal, ACTIONS_JOURNAL } from '../u
 import { misesAJourReintroduction } from '../utils/differes';
 import Pagination from '../components/Pagination';
 import PanneauApercu, { LARGEUR_PANNEAU_APERCU } from '../components/PanneauApercu';
+import { majApresAjout, majApresRetrait, retraitLaisseraitVide, majOpRattachee } from '../utils/bordereauOps';
+import FiltresOps from '../components/FiltresOps';
+import EnteteTriable from '../components/EnteteTriable';
+import { appliquerFiltres, trierOps, FILTRES_VIDES } from '../utils/filtreOps';
 
 // ============================================================
 // ICÔNES
@@ -68,6 +72,10 @@ const PageCircuitAC = () => {
   const [paiementReference, setPaiementReference] = useState('');
   const [boiteModalPaiement, setBoiteModalPaiement] = useState('');
   const [modalEditBT, setModalEditBT] = useState(null);
+  // Mêmes filtres et même tri que l'écran de retour CF : les deux écrans se
+  // ressemblent, pour des gens qui passent de l'un à l'autre toute la journée.
+  const [filtresRetour, setFiltresRetour] = useState({ ...FILTRES_VIDES });
+  const [triRetour, setTriRetour] = useState({ colonne: null, sens: 'asc' });
   const [editBtNumero, setEditBtNumero] = useState('');
   const [editBtDate, setEditBtDate] = useState('');
   const [expandedBT, setExpandedBT] = useState(null);
@@ -118,7 +126,15 @@ const PageCircuitAC = () => {
   // générale, compteur, condition d'affichage, boucle des lignes — donc cinq fois,
   // et à chaque frappe dans le champ de recherche.
   const eligiblesACFiltres = filterOps(opsEligiblesAC, searchBT);
-  const transmisACFiltres = filterOps(opsTransmisAC, searchBT);
+  const transmisACFiltres = useMemo(
+    () => trierOps(
+      appliquerFiltres(opsTransmisAC, filtresRetour, { nomBeneficiaire: getBen }),
+      triRetour,
+      { nomBeneficiaire: getBen, dates: { transmis: 'dateTransmissionAC' } },
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [opsTransmisAC, filtresRetour, triRetour],
+  );
   const toggleOp = (opId) => setSelectedOps(p => p.includes(opId) ? p.filter(id => id !== opId) : [...p, opId]);
   const toggleAll = (list) => { if(selectedOps.length === list.length && list.length > 0) setSelectedOps([]); else setSelectedOps(list.map(o => o.id)); };
   const totalSelected = selectedOps.reduce((s, id) => s + (ops.find(o => o.id === id)?.montant || 0), 0);
@@ -310,18 +326,33 @@ const PageCircuitAC = () => {
   const handleAddOpToBT = async (bt, opId) => {
     if(isBordereauLocked(bt)){notify("error", "Bloqué", "Bordereau verrouillé."); return;}
     try{
-      const nIds = [...bt.opsIds, opId]; const nT = nIds.reduce((s,id) => s + (ops.find(x=>x.id===id)?.montant||0), 0);
-      // Le bordereau et l'OP énoncent le MÊME fait à deux endroits : le
-      // bordereau liste l'OP, l'OP porte le numéro du bordereau. En deux
-      // écritures séparées, une panne entre les deux laissait le bordereau
-      // compter un OP qui s'ignorait : l'OP restait dans la file d'attente et
-      // pouvait partir sur un SECOND bordereau, compté deux fois. Un seul lot.
+      // La liste des OP du bordereau est RELUE dans une transaction avant
+      // d'être réécrite. Elle était calculée sur la copie affichée à l'écran :
+      // deux personnes qui composaient le même bordereau en même temps
+      // s'effaçaient l'une l'autre, et l'OP effacé de la liste gardait le
+      // numéro du bordereau — il n'était donc plus nulle part. C'est ce qui a
+      // bloqué plusieurs OP dans le circuit.
+      //
+      // Le numéro écrit sur l'OP vient lui aussi de la version relue : si le
+      // bordereau a été renuméroté entre-temps, c'est le nouveau numéro qui
+      // est posé.
       const maintenant = new Date().toISOString();
-      const batch = writeBatch(db);
-      batch.update(doc(db,'bordereaux',bt.id),{opsIds: nIds, nbOps: nIds.length, totalMontant: nT, updatedAt: maintenant});
-      batch.update(doc(db,'ops',opId),{bordereauAC: bt.numero, updatedAt: maintenant});
-      await batch.commit();
-      setModalEditBT(p => p ? {...p, opsIds: nIds, nbOps: nIds.length, totalMontant: nT} : null);
+      const montantOp = ops.find(o => o.id === opId)?.montant;
+      const resultat = await runTransaction(db, async (t) => {
+        const btRef = doc(db, 'bordereaux', bt.id);
+        const snap = await t.get(btRef);
+        if (!snap.exists()) throw new Error("Ce bordereau n'existe plus. Rechargez la page.");
+        const enBase = { id: snap.id, ...snap.data() };
+        const maj = majApresAjout(enBase, opId, montantOp, maintenant);
+        t.update(btRef, maj);
+        // L'OP rejoint le bordereau DANS L'ÉTAT DU BORDEREAU : si celui-ci
+        // est déjà parti au contrôle, l'OP part avec lui, à la même date.
+        // Sans cela il restait « En cours » sur un bordereau transmis, donc
+        // invisible des deux côtés du circuit.
+        t.update(doc(db, 'ops', opId), majOpRattachee(enBase, { type: 'AC', champBordereau: 'bordereauAC', maintenant }));
+        return maj;
+      });
+      setModalEditBT(p => p ? {...p, opsIds: resultat.opsIds, nbOps: resultat.nbOps, totalMontant: resultat.totalMontant} : null);
     }catch(e){notify("error", "Erreur", e.message);}
   };
 
@@ -332,21 +363,29 @@ const PageCircuitAC = () => {
     if(bt.opsIds.length <= 1){notify("warning", "Attention", "Un bordereau ne peut pas être vide."); return;}
     ask("Retirer OP", "Retirer cet OP du bordereau ?", async () => {
       try{
-        const nIds = bt.opsIds.filter(id => id !== opId); const nT = nIds.reduce((s,id) => s + (ops.find(x=>x.id===id)?.montant||0), 0);
-        // Même règle qu'au rattachement : les deux écritures ensemble, sinon
-        // le bordereau continue de compter un OP qu'il ne contient plus.
+        // Même relecture qu'au rattachement, et pour la même raison : la
+        // liste réécrite doit partir de ce que la base contient à cet
+        // instant, pas de ce que la fenêtre affiche.
         const maintenant = new Date().toISOString();
-        const batch = writeBatch(db);
-        batch.update(doc(db,'bordereaux',bt.id),{opsIds: nIds, nbOps: nIds.length, totalMontant: nT, updatedAt: maintenant});
-        // Un OP à la corbeille qu'on retire d'un bordereau doit Y RESTER : lui
-        // rendre le statut « VISE_CF » le ressusciterait. C'est le cas des
-        // fantômes laissés par les suppressions d'avant le garde-fou de
-        // Consulter OP, qu'il faut justement pouvoir retirer des bordereaux.
-        const majOp = { bordereauAC: null, updatedAt: maintenant };
-        if (op?.statut !== 'SUPPRIME') majOp.statut = 'VISE_CF';
-        batch.update(doc(db,'ops',opId), majOp);
-        await batch.commit();
-        setModalEditBT(p => p ? {...p, opsIds: nIds, nbOps: nIds.length, totalMontant: nT} : null);
+        const montantOp = op?.montant;
+        const resultat = await runTransaction(db, async (t) => {
+          const btRef = doc(db, 'bordereaux', bt.id);
+          const snap = await t.get(btRef);
+          if (!snap.exists()) throw new Error("Ce bordereau n'existe plus. Rechargez la page.");
+          const enBase = { id: snap.id, ...snap.data() };
+          // La règle « un bordereau ne peut pas être vide » se vérifie elle
+          // aussi sur la version relue.
+          if (retraitLaisseraitVide(enBase, opId)) throw new Error("Un bordereau ne peut pas être vide. Annulez-le plutôt.");
+          const maj = majApresRetrait(enBase, opId, montantOp, maintenant);
+          t.update(btRef, maj);
+          // Un OP à la corbeille qu'on retire d'un bordereau doit Y RESTER :
+          // lui rendre son statut de circuit le ressusciterait.
+          const majOp = { bordereauAC: null, updatedAt: maintenant };
+          if (op?.statut !== 'SUPPRIME') majOp.statut = 'VISE_CF';
+          t.update(doc(db, 'ops', opId), majOp);
+          return maj;
+        });
+        setModalEditBT(p => p ? {...p, opsIds: resultat.opsIds, nbOps: resultat.nbOps, totalMontant: resultat.totalMontant} : null);
       }catch(e){notify("error", "Erreur", e.message);}
     });
   };
@@ -890,15 +929,16 @@ if(isNaN(m) || m === 0) { notify("error", "Erreur", "Veuillez saisir un montant 
 
       {subTabAC==='PAIEMENT' && <div style={crd}>
         <h3 style={{margin:'0 0 6px',color:P.gold,fontSize:15}}>Paiements ({opsTransmisAC.length})</h3>
-        <p style={{fontSize:12,color:P.textMuted,marginBottom:16}}>Cliquez sur un OP pour gérer son paiement ou son rejet.</p>
-        <input type="text" placeholder="Rechercher..." value={searchBT} onChange={e=>setSearchBT(e.target.value)} style={{...styles.input,marginBottom:12,maxWidth:400,borderRadius:10,border:`1px solid ${P.border}`}}/>
+        <p style={{fontSize:12,color:P.textMuted,marginBottom:16}}>Cliquez sur un OP pour gérer son paiement ou son rejet. Cliquez sur un titre de colonne pour trier.</p>
+        <FiltresOps ops={opsTransmisAC} filtres={filtresRetour} setFiltres={setFiltresRetour}
+          couleur={P.gold} nbAffiches={transmisACFiltres.length} nbTotal={opsTransmisAC.length} />
         {transmisACFiltres.length===0?<Empty text="Aucun OP"/>:
         <div style={{maxHeight:'65vh',overflowY:'auto'}}><table style={styles.table}><thead style={{position:'sticky',top:0,zIndex:1}}><tr>
-          <th style={{...thS,width:110}}>N° OP</th>
-          <th style={{...thS,width:70}}>TYPE</th>
-          <th style={{...thS,width:130}}>BÉNÉFICIAIRE</th>
-          <th style={thS}>OBJET</th>
-          <th style={{...thS,width:100,textAlign:'right'}}>MONTANT</th>
+          <EnteteTriable colonne="numero" libelle="N° OP" tri={triRetour} setTri={setTriRetour} style={{...thS,width:110}} couleur={P.gold} />
+          <EnteteTriable colonne="type" libelle="TYPE" tri={triRetour} setTri={setTriRetour} style={{...thS,width:70}} couleur={P.gold} />
+          <EnteteTriable colonne="beneficiaire" libelle="BÉNÉFICIAIRE" tri={triRetour} setTri={setTriRetour} style={{...thS,width:130}} couleur={P.gold} />
+          <EnteteTriable colonne="objet" libelle="OBJET" tri={triRetour} setTri={setTriRetour} style={thS} couleur={P.gold} />
+          <EnteteTriable colonne="montant" libelle="MONTANT" tri={triRetour} setTri={setTriRetour} style={{...thS,width:100,textAlign:'right'}} couleur={P.gold} />
           <th style={{...thS,width:90,textAlign:'center'}}>PROG.</th>
           <th style={{...thS,width:100,textAlign:'right'}}>RESTE</th>
           <th style={{...thS,width:30}}></th>
