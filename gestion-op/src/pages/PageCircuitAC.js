@@ -13,6 +13,9 @@ import { misesAJourReintroduction } from '../utils/differes';
 import Pagination from '../components/Pagination';
 import PanneauApercu, { LARGEUR_PANNEAU_APERCU } from '../components/PanneauApercu';
 import { majApresAjout, majApresRetrait, retraitLaisseraitVide, majOpRattachee } from '../utils/bordereauOps';
+import FiltresOps from '../components/FiltresOps';
+import EnteteTriable from '../components/EnteteTriable';
+import { appliquerFiltres, trierOps, FILTRES_VIDES } from '../utils/filtreOps';
 
 // ============================================================
 // ICÔNES
@@ -65,6 +68,10 @@ const PageCircuitAC = () => {
   const [paiementReference, setPaiementReference] = useState('');
   const [boiteModalPaiement, setBoiteModalPaiement] = useState('');
   const [modalEditBT, setModalEditBT] = useState(null);
+  // Mêmes filtres et même tri que l'écran de retour CF : les deux écrans se
+  // ressemblent, pour des gens qui passent de l'un à l'autre toute la journée.
+  const [filtresRetour, setFiltresRetour] = useState({ ...FILTRES_VIDES });
+  const [triRetour, setTriRetour] = useState({ colonne: null, sens: 'asc' });
   const [editBtNumero, setEditBtNumero] = useState('');
   const [editBtDate, setEditBtDate] = useState('');
   const [expandedBT, setExpandedBT] = useState(null);
@@ -115,7 +122,15 @@ const PageCircuitAC = () => {
   // générale, compteur, condition d'affichage, boucle des lignes — donc cinq fois,
   // et à chaque frappe dans le champ de recherche.
   const eligiblesACFiltres = filterOps(opsEligiblesAC, searchBT);
-  const transmisACFiltres = filterOps(opsTransmisAC, searchBT);
+  const transmisACFiltres = useMemo(
+    () => trierOps(
+      appliquerFiltres(opsTransmisAC, filtresRetour, { nomBeneficiaire: getBen }),
+      triRetour,
+      { nomBeneficiaire: getBen, dates: { transmis: 'dateTransmissionAC' } },
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [opsTransmisAC, filtresRetour, triRetour],
+  );
   const toggleOp = (opId) => setSelectedOps(p => p.includes(opId) ? p.filter(id => id !== opId) : [...p, opId]);
   const toggleAll = (list) => { if(selectedOps.length === list.length && list.length > 0) setSelectedOps([]); else setSelectedOps(list.map(o => o.id)); };
   const totalSelected = selectedOps.reduce((s, id) => s + (ops.find(o => o.id === id)?.montant || 0), 0);
@@ -911,14 +926,15 @@ if(isNaN(m) || m === 0) { notify("error", "Erreur", "Veuillez saisir un montant 
       {subTabAC==='PAIEMENT' && <div style={crd}>
         <h3 style={{margin:'0 0 6px',color:P.gold,fontSize:15}}>Paiements ({opsTransmisAC.length})</h3>
         <p style={{fontSize:12,color:P.textMuted,marginBottom:16}}>Cliquez sur un OP pour gérer son paiement ou son rejet.</p>
-        <input type="text" placeholder="Rechercher..." value={searchBT} onChange={e=>setSearchBT(e.target.value)} style={{...styles.input,marginBottom:12,maxWidth:400,borderRadius:10,border:`1px solid ${P.border}`}}/>
+        <FiltresOps ops={opsTransmisAC} filtres={filtresRetour} setFiltres={setFiltresRetour}
+          couleur={P.gold} nbAffiches={transmisACFiltres.length} nbTotal={opsTransmisAC.length} />
         {transmisACFiltres.length===0?<Empty text="Aucun OP"/>:
         <div style={{maxHeight:'65vh',overflowY:'auto'}}><table style={styles.table}><thead style={{position:'sticky',top:0,zIndex:1}}><tr>
-          <th style={{...thS,width:110}}>N° OP</th>
-          <th style={{...thS,width:70}}>TYPE</th>
-          <th style={{...thS,width:130}}>BÉNÉFICIAIRE</th>
-          <th style={thS}>OBJET</th>
-          <th style={{...thS,width:100,textAlign:'right'}}>MONTANT</th>
+          <EnteteTriable colonne="numero" libelle="N° OP" tri={triRetour} setTri={setTriRetour} style={{...thS,width:110}} couleur={P.gold} />
+          <EnteteTriable colonne="type" libelle="TYPE" tri={triRetour} setTri={setTriRetour} style={{...thS,width:70}} couleur={P.gold} />
+          <EnteteTriable colonne="beneficiaire" libelle="BÉNÉFICIAIRE" tri={triRetour} setTri={setTriRetour} style={{...thS,width:130}} couleur={P.gold} />
+          <EnteteTriable colonne="objet" libelle="OBJET" tri={triRetour} setTri={setTriRetour} style={thS} couleur={P.gold} />
+          <EnteteTriable colonne="montant" libelle="MONTANT" tri={triRetour} setTri={setTriRetour} style={{...thS,width:100,textAlign:'right'}} couleur={P.gold} />
           <th style={{...thS,width:90,textAlign:'center'}}>PROG.</th>
           <th style={{...thS,width:100,textAlign:'right'}}>RESTE</th>
           <th style={{...thS,width:30}}></th>

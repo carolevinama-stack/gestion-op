@@ -596,3 +596,62 @@ describe('Circuit AC — l\'aperçu du bordereau', () => {
     ouvrirFenetre.mockRestore();
   });
 });
+
+// Une seule case de recherche cherchait le même texte dans plusieurs champs à
+// la fois : retrouver un OP précis dans une liste longue, ou traiter d'abord
+// les gros montants, demandait de faire défiler. Les critères sont désormais
+// séparés, et les colonnes se trient.
+describe('Circuit AC — filtrer et trier l\'écran de retour', () => {
+  const allerAuRetour = async () => {
+    render(<PageCircuitAC />);
+    await allerA('Paiement');
+  };
+
+  const numerosAffiches = () => screen.getAllByText(/N° ?\d{4}/).map(e => e.textContent.trim());
+
+  test('les cinq critères sont proposés', async () => {
+    await allerAuRetour();
+    expect(screen.getByLabelText('N° OP')).toBeInTheDocument();
+    expect(screen.getByLabelText('TYPE')).toBeInTheDocument();
+    expect(screen.getByLabelText('BÉNÉFICIAIRE')).toBeInTheDocument();
+    expect(screen.getByLabelText('MONTANT MIN')).toBeInTheDocument();
+    expect(screen.getByLabelText('MONTANT MAX')).toBeInTheDocument();
+  });
+
+  test('filtrer par numéro restreint la liste', async () => {
+    await allerAuRetour();
+    const avant = numerosAffiches().length;
+    await userEvent.type(screen.getByLabelText('N° OP'), numerosAffiches()[0].replace(/\D/g, '').slice(0, 4));
+    expect(numerosAffiches().length).toBeLessThanOrEqual(avant);
+    expect(numerosAffiches().length).toBeGreaterThan(0);
+  });
+
+  // Une liste vide doit se distinguer d'une absence d'OP : sinon on croit que
+  // le circuit est vide alors que le critère est trop étroit.
+  test('un filtre sans résultat le dit, et s\'efface', async () => {
+    await allerAuRetour();
+    await userEvent.type(screen.getByLabelText('N° OP'), 'ZZZZ');
+    expect(screen.getByText('Aucun OP')).toBeInTheDocument();
+    expect(screen.getByText('Effacer les filtres')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Effacer les filtres'));
+    expect(screen.queryByText('Aucun OP')).not.toBeInTheDocument();
+  });
+
+  test('le nombre affiché est rappelé dès qu\'un filtre est actif', async () => {
+    await allerAuRetour();
+    expect(screen.queryByText(/OP affiché/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('N° OP'), '0');
+    expect(screen.getByText(/OP affiché/)).toBeInTheDocument();
+  });
+
+  test('cliquer une colonne la trie, puis inverse le sens', async () => {
+    await allerAuRetour();
+    // On trie sur le numéro : il est unique, donc l'inversion est exacte.
+    // Deux OP de même montant resteraient dans le même ordre relatif.
+    const entete = screen.getByTitle('Trier par n° op');
+    await userEvent.click(entete);
+    const croissant = numerosAffiches();
+    await userEvent.click(entete);
+    expect(numerosAffiches()).toEqual([...croissant].reverse());
+  });
+});

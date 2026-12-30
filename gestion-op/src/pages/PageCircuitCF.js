@@ -15,6 +15,9 @@ import Pagination from '../components/Pagination';
 import { lireOpsParIds } from '../utils/lireOps';
 import PanneauApercu, { LARGEUR_PANNEAU_APERCU } from '../components/PanneauApercu';
 import { majApresAjout, majApresRetrait, retraitLaisseraitVide, majOpRattachee } from '../utils/bordereauOps';
+import FiltresOps from '../components/FiltresOps';
+import EnteteTriable from '../components/EnteteTriable';
+import { appliquerFiltres, trierOps, FILTRES_VIDES } from '../utils/filtreOps';
 
 // ============================================================
 // ICÔNES
@@ -53,6 +56,11 @@ const PageCircuitCF = () => {
   const BT_PAGE_SIZE = 50;
   const [triBT, setTriBT] = useState('NUM_DESC');
   const [filtreStatutBT, setFiltreStatutBT] = useState('TOUS');
+  // Filtres et tri de l'écran de retour. Une seule case de recherche ne
+  // permettait pas de retrouver un OP précis dans une liste longue, ni de
+  // traiter d'abord les gros montants.
+  const [filtresRetour, setFiltresRetour] = useState({ ...FILTRES_VIDES });
+  const [triRetour, setTriRetour] = useState({ colonne: null, sens: 'asc' });
   const [showAnterieurBT, setShowAnterieurBT] = useState(false);
   const [selectedExerciceBT, setSelectedExerciceBT] = useState(null);
   
@@ -108,7 +116,15 @@ const PageCircuitCF = () => {
   // générale, compteur, condition d'affichage, boucle des lignes — donc cinq fois,
   // et à chaque frappe dans le champ de recherche.
   const eligiblesCFFiltres = filterOps(opsEligiblesCF, searchBT);
-  const transmisCFFiltres = filterOps(opsTransmisCF, searchBT);
+  const transmisCFFiltres = useMemo(
+    () => trierOps(
+      appliquerFiltres(opsTransmisCF, filtresRetour, { nomBeneficiaire: getBen }),
+      triRetour,
+      { nomBeneficiaire: getBen, dates: { transmis: 'dateTransmissionCF' } },
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [opsTransmisCF, filtresRetour, triRetour],
+  );
   const toggleOp = (opId) => setSelectedOps(p => p.includes(opId) ? p.filter(id => id !== opId) : [...p, opId]);
   const toggleAll = (list) => { if(selectedOps.length === list.length && list.length > 0) setSelectedOps([]); else setSelectedOps(list.map(o => o.id)); };
   const totalSelected = selectedOps.reduce((s, id) => s + (ops.find(o => o.id === id)?.montant || 0), 0);
@@ -813,17 +829,18 @@ const PageCircuitCF = () => {
       {subTabCF==='RETOUR' && <div style={crd}>
         <h3 style={{margin:'0 0 6px',color:P.gold,fontSize:15}}>OP transmis au CF ({opsTransmisCF.length})</h3>
         <p style={{fontSize:12,color:P.textMuted,marginBottom:16}}>Sélectionnez puis cliquez Retour CF.</p>
-        <input type="text" placeholder="Rechercher..." value={searchBT} onChange={e=>setSearchBT(e.target.value)} style={{...styles.input,marginBottom:12,maxWidth:400,borderRadius:10,border:`1px solid ${P.border}`}}/>
+        <FiltresOps ops={opsTransmisCF} filtres={filtresRetour} setFiltres={setFiltresRetour}
+          couleur={P.gold} nbAffiches={transmisCFFiltres.length} nbTotal={opsTransmisCF.length} />
         {transmisCFFiltres.length===0?<Empty text="Aucun OP"/>:
         <div style={{maxHeight:'65vh',overflowY:'auto',border:`1px solid ${P.border}`,borderRadius:10}}><table style={styles.table}><thead style={{position:'sticky',top:0,zIndex:1}}><tr>
           <th style={{...thS,width:36}}><input type="checkbox" checked={selectedOps.length===transmisCFFiltres.length&&transmisCFFiltres.length>0} onChange={()=>toggleAll(transmisCFFiltres)}/></th>
-          <th style={{...thS,width:110}}>N° OP</th>
-          <th style={{...thS,width:70}}>TYPE</th>
-          <th style={{...thS,width:130}}>BÉNÉFICIAIRE</th>
-          <th style={{...thS,width:250}}>OBJET</th>
-          <th style={{...thS,width:100,textAlign:'right'}}>MONTANT</th>
+          <EnteteTriable colonne="numero" libelle="N° OP" tri={triRetour} setTri={setTriRetour} style={{...thS,width:110}} couleur={P.gold} />
+          <EnteteTriable colonne="type" libelle="TYPE" tri={triRetour} setTri={setTriRetour} style={{...thS,width:70}} couleur={P.gold} />
+          <EnteteTriable colonne="beneficiaire" libelle="BÉNÉFICIAIRE" tri={triRetour} setTri={setTriRetour} style={{...thS,width:130}} couleur={P.gold} />
+          <EnteteTriable colonne="objet" libelle="OBJET" tri={triRetour} setTri={setTriRetour} style={{...thS,width:250}} couleur={P.gold} />
+          <EnteteTriable colonne="montant" libelle="MONTANT" tri={triRetour} setTri={setTriRetour} style={{...thS,width:100,textAlign:'right'}} couleur={P.gold} />
           <th style={{...thS,width:100}}>N° BT</th>
-          <th style={{...thS,width:90}}>TRANSMIS</th>
+          <EnteteTriable colonne="transmis" libelle="TRANSMIS" tri={triRetour} setTri={setTriRetour} style={{...thS,width:90}} couleur={P.gold} />
         </tr></thead><tbody>
           {transmisCFFiltres.map(op=>{const ch=selectedOps.includes(op.id);
             return <tr key={op.id} onClick={()=>toggleOp(op.id)} style={{cursor:'pointer',background:ch?`${P.gold}10`:'transparent'}}>
