@@ -328,3 +328,55 @@ describe('Rapport — les observations', () => {
     expect(within(ligneDe('N° 0001/SP')).getByRole('checkbox')).not.toBeChecked();
   });
 });
+
+// ==================== CE QUI A ÉTÉ PAYÉ ====================
+// Le Rapport et l'écran de paiement donnaient des chiffres différents pour le
+// même OP. Trois causes, toutes corrigées ici :
+//   - la colonne « Mt payé » des Non soldés lisait un champ que
+//     l'application n'écrit jamais : elle affichait 0 pour tout le monde ;
+//   - le solde d'un définitif ne comptait que le PREMIER provisoire rattaché ;
+//   - et il ignorait les paiements faits sur le définitif lui-même.
+describe('Rapport — le montant payé et le solde', () => {
+  test('la colonne « Mt payé » montre ce qui a été payé, et non zéro', async () => {
+    render(<PageRapport />);
+    await allerA('Non soldés');
+    // L'OP « partiel » a 250 000 payés sur 1 000 000.
+    const ligne = screen.getByText('N° 0006/SP').closest('tr');
+    expect(ligne.textContent).toMatch(/250\s?000/);
+  });
+
+  test('le solde d\'un OP ordinaire reste le reste à payer', async () => {
+    render(<PageRapport />);
+    await allerA('Non soldés');
+    const ligne = screen.getByText('N° 0006/SP').closest('tr');
+    expect(ligne.textContent).toMatch(/750\s?000/); // 1 000 000 − 250 000
+  });
+});
+
+// Le cas qui opposait les deux écrans : deux avances payées, régularisées par
+// un seul définitif. Le Rapport n'en comptait qu'une.
+describe('Rapport — un définitif régularisant plusieurs provisoires', () => {
+  beforeEach(() => {
+    mockContexte.ops = [
+      ...ops(),
+      { ...opBase, id: 'pA', numero: 'N°0020/SP', type: 'PROVISOIRE', statut: 'PAYE',
+        montant: 500000, totalPaye: 500000, datePaiement: '2026-01-05' },
+      { ...opBase, id: 'pB', numero: 'N°0021/SP', type: 'PROVISOIRE', statut: 'PAYE',
+        montant: 300000, totalPaye: 300000, datePaiement: '2026-01-05' },
+      { ...opBase, id: 'dMulti', numero: 'N°0022/SP', type: 'DEFINITIF', statut: 'TRANSMIS_AC',
+        montant: 900000, opProvisoireId: 'pA', opProvisoireIds: ['pA', 'pB'],
+        dateTransmissionAC: '2026-03-18' },
+    ];
+  });
+
+  afterEach(() => { mockContexte.ops = ops(); });
+
+  test('les deux avances comptent : il reste 100 000, pas un écart de 400 000', async () => {
+    render(<PageRapport />);
+    await allerA('Non soldés');
+    const ligne = screen.getByText('N° 0022/SP').closest('tr');
+    expect(ligne.textContent).toMatch(/800\s?000/); // payé : 500 000 + 300 000
+    expect(ligne.textContent).toMatch(/100\s?000/); // reste à payer
+    expect(ligne.textContent).not.toMatch(/-400\s?000/);
+  });
+});

@@ -5,6 +5,7 @@ import { doc, updateDoc, writeBatch } from 'firebase/firestore';
 import { styles } from '../utils/styles';
 import Autocomplete from '../components/Autocomplete';
 import { formatMontant, sanitizeForExport, formatNumeroOp } from '../utils/formatters';
+import { montantPayeDeLOp, montantPayeConsolide, resteAPayer } from '../utils/paiements';
 import { estAAnnulerIndexe, aUnDefinitifActifIndexe, trouverDefinitifActifIndexe, indexerRattachements } from '../utils/opCalculs';
 import Pagination from '../components/Pagination';
 import { BadgeDifferes } from '../components/HistoriqueDifferes';
@@ -195,24 +196,23 @@ export default function PageRapport() {
     let prov = null; 
     let solde = null;
     
-    // Cas Spécifique 1 : DEFINITIF rattaché à un PROVISOIRE payé
-    if (op.type === 'DEFINITIF' && op.opProvisoireId) { 
-      prov = opsParId.get(op.opProvisoireId) || null; 
-      if (prov) {
-        // Solde = (Mt payé sur le Provisoire) - (Mt du Definitif actuel)
-        const montantPayeProvisoire = Number(prov.montantPaye || prov.totalPaye || 0);
-        const montantDefinitif = Number(op.montant || 0);
-        solde = montantPayeProvisoire - montantDefinitif;
-      }
-    } 
-    // Cas Spécifique 2 : DIRECT ou DEFINITIF sans prov ou PROVISOIRE (reste à payer classique)
-    else {
-      const montant = Number(op.montant || 0);
-      const montantPaye = Number(op.montantPaye || op.totalPaye || 0);
-      solde = montant - montantPaye;
-    }
-    
-    return { ...op, delai, prov, solde }; 
+    // Le provisoire affiché en fin de ligne : le premier rattaché, à titre de
+    // repère. Le CALCUL, lui, les prend tous (voir montantPayeConsolide).
+    if (op.type === 'DEFINITIF' && op.opProvisoireId) prov = opsParId.get(op.opProvisoireId) || null;
+
+    // Une seule règle pour tout le monde, la même que l'écran de paiement :
+    // reste à payer = montant − ce qui a été versé, avances comprises.
+    //
+    // Cette colonne disait l'inverse pour les seuls définitifs — « payé sur le
+    // provisoire moins le montant du définitif » — et ne comptait que le
+    // PREMIER provisoire, en ignorant les paiements faits sur le définitif
+    // lui-même. Deux avances de 500 000 et 300 000 régularisées par un
+    // définitif de 900 000 donnaient ici −400 000 là où Circuit AC annonçait
+    // 100 000 à payer.
+    solde = resteAPayer(op, opsParId);
+    const montantPaye = montantPayeConsolide(op, opsParId);
+
+    return { ...op, delai, prov, solde, montantPayeAffiche: montantPaye }; 
   }), [mainOps, opsParId, dateRef]);
 
   // Filtre pour "À annuler" — mêmes règles que la catégorie "À annuler" du Tableau de bord
@@ -371,7 +371,7 @@ export default function PageRapport() {
         'Bénéficiaire': sanitizeForExport(getBen(o)),
         'Objet': sanitizeForExport(o.objet || ''),
         'Montant OP': Number(o.montant || 0),
-        'Montant payé': Number(o.montantPaye || o.totalPaye || 0),
+        'Montant payé': montantPayeConsolide(o, opsParId),
         'N° Bordereau AC': o.bordereauAC || '',
         'Date transmission AC': formatDate(o.dateTransmissionAC),
         'Différés': nombreDifferes(o),
@@ -380,13 +380,13 @@ export default function PageRapport() {
         'OP prov. rattaché': o.prov ? o.prov.numero : '',
         'Solde': o.solde ?? '',
         'Observation': sanitizeForExport(getDefaultObs(o))
-      })), opsNonSoldes.reduce((s, o) => s + Number(o.montant || 0), 0), opsNonSoldes.reduce((s, o) => s + Number(o.montantPaye || o.totalPaye || 0), 0));
+      })), opsNonSoldes.reduce((s, o) => s + Number(o.montant || 0), 0), opsNonSoldes.reduce((s, o) => s + montantPayeConsolide(o, opsParId), 0));
       
       const d4 = appendTotal(opsAAnnuler.map(op => ({ 'N° OP': op.numero, 'Type': op.type || '', 'Bénéficiaire': sanitizeForExport(getBen(op)), 'Objet': sanitizeForExport(op.objet || ''), 'Montant': Number(op.montant || 0), 'Source': getSrc(op), 'Date visa CF': formatDate(op.dateVisaCF), 'Délai (j ouvrés)': op.delai ?? '', 'Statut délai': dl(op.delai, 2), 'Observation': sanitizeForExport(getDefaultObs(op)) })), opsAAnnuler.reduce((s, o) => s + Number(o.montant || 0), 0), 0);
       const d5 = appendTotal(opsAReg.map(op => {
         const def = trouverDefinitifActifIndexe(indexRattachements, op.id);
-        return { 'N° OP provisoire': op.numero, 'Type': op.type || '', 'Bénéficiaire': sanitizeForExport(getBen(op)), 'Objet': sanitizeForExport(op.objet || ''), 'Montant': Number(op.montant || 0), 'Montant payé': Number(op.montantPaye || op.montant || 0), 'Date de référence': formatDate(op.datePaiement || op.dateCreation), 'Délai (jours)': op.delaiJ ?? '', 'Statut délai': dl(op.delaiJ, 60), 'N° OP définitif': def?.numero || '', 'Observation': sanitizeForExport(getDefaultObs(op)) };
-      }), opsAReg.reduce((s, o) => s + Number(o.montant || 0), 0), opsAReg.reduce((s, o) => s + Number(o.montantPaye || o.montant || 0), 0));
+        return { 'N° OP provisoire': op.numero, 'Type': op.type || '', 'Bénéficiaire': sanitizeForExport(getBen(op)), 'Objet': sanitizeForExport(op.objet || ''), 'Montant': Number(op.montant || 0), 'Montant payé': montantPayeDeLOp(op), 'Date de référence': formatDate(op.datePaiement || op.dateCreation), 'Délai (jours)': op.delaiJ ?? '', 'Statut délai': dl(op.delaiJ, 60), 'N° OP définitif': def?.numero || '', 'Observation': sanitizeForExport(getDefaultObs(op)) };
+      }), opsAReg.reduce((s, o) => s + Number(o.montant || 0), 0), opsAReg.reduce((s, o) => s + montantPayeDeLOp(o), 0));
 
       const wb = XLSX.utils.book_new();
       const fDate = dateRef.split('-').reverse().join('/'); 
@@ -626,7 +626,7 @@ export default function PageRapport() {
             <tbody>
               {pageData.length === 0 && <tr><td colSpan={13} style={{ ...td, textAlign: 'center', color: P.textMuted, padding: 30 }}>Aucun résultat trouvé</td></tr>}
               {/* Rendu du tableau incluant DIRECT */}
-              {pageData.map(op => <tr key={op.id} style={{ background: sel.includes(op.id) ? P.orange + '15' : 'transparent' }}><td style={td}><Chk id={op.id} /></td><td style={tdM}>{formatNumeroOp(op.numero)}<ExBadge exerciceId={op.exerciceId} exercices={exercices} exerciceActif={exerciceActif} /></td><td style={td}><TypeBadge type={op.type} /></td><td style={td}>{getBen(op)}</td><td style={tdE} title={op.objet}>{op.objet || '—'}</td><td style={tdR}>{formatMontant(op.montant)}</td><td style={tdR}>{formatMontant(op.montantPaye || 0)}</td><td style={{...td, fontFamily: 'monospace', fontSize: 10}}>{op.bordereauAC || '—'}</td><td style={td}>{formatDate(op.dateTransmissionAC)}<BadgeDifferes op={op} /></td><td style={td}><DelaiBadge jours={op.delai} seuilOrange={3} seuilRouge={5} /></td><td style={{ ...td, fontSize: 10, fontFamily: 'monospace', color: P.textSec }}>{op.prov ? formatNumeroOp(op.prov.numero) : '—'}</td><td style={tdR}>{op.solde !== null && op.solde !== undefined ? <span style={{ color: op.solde > 0 ? P.red : op.solde < 0 ? P.orange : P.greenDark, fontWeight: 700 }}>{formatMontant(op.solde)}</span> : '—'}</td><td style={td}><ObsCell op={op} /></td></tr>)}
+              {pageData.map(op => <tr key={op.id} style={{ background: sel.includes(op.id) ? P.orange + '15' : 'transparent' }}><td style={td}><Chk id={op.id} /></td><td style={tdM}>{formatNumeroOp(op.numero)}<ExBadge exerciceId={op.exerciceId} exercices={exercices} exerciceActif={exerciceActif} /></td><td style={td}><TypeBadge type={op.type} /></td><td style={td}>{getBen(op)}</td><td style={tdE} title={op.objet}>{op.objet || '—'}</td><td style={tdR}>{formatMontant(op.montant)}</td><td style={tdR}>{formatMontant(op.montantPayeAffiche || 0)}</td><td style={{...td, fontFamily: 'monospace', fontSize: 10}}>{op.bordereauAC || '—'}</td><td style={td}>{formatDate(op.dateTransmissionAC)}<BadgeDifferes op={op} /></td><td style={td}><DelaiBadge jours={op.delai} seuilOrange={3} seuilRouge={5} /></td><td style={{ ...td, fontSize: 10, fontFamily: 'monospace', color: P.textSec }}>{op.prov ? formatNumeroOp(op.prov.numero) : '—'}</td><td style={tdR}>{op.solde !== null && op.solde !== undefined ? <span style={{ color: op.solde > 0 ? P.red : op.solde < 0 ? P.orange : P.greenDark, fontWeight: 700 }}>{formatMontant(op.solde)}</span> : '—'}</td><td style={td}><ObsCell op={op} /></td></tr>)}
             </tbody>
           </table>
         )}
@@ -654,7 +654,7 @@ export default function PageRapport() {
                     <td style={td}>{getBen(op)}</td>
                     <td style={tdE} title={op.objet}>{op.objet || '—'}</td>
                     <td style={tdR}>{formatMontant(op.montant)}</td>
-                    <td style={tdR}>{formatMontant(op.montantPaye || op.montant)}</td>
+                    <td style={tdR}>{formatMontant(montantPayeDeLOp(op))}</td>
                     <td style={td}>{formatDate(op.datePaiement || op.dateCreation)}</td>
                     <td style={td}><DelaiBadge jours={op.delaiJ} seuilOrange={45} seuilRouge={60} unite="jours" /></td>
                     <td style={{ ...td, fontSize: 10, fontFamily: 'monospace', color: P.textSec }}>{def?.numero || '—'}</td>

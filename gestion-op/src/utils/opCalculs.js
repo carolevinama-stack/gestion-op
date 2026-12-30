@@ -132,7 +132,7 @@ const estDefinitifActif = (o) =>
 
 // Les Provisoires que vise un Définitif : un seul (opProvisoireId) ou plusieurs
 // (opProvisoireIds), les deux formes coexistent dans les données.
-const provisoiresVisesParDefinitif = (o) => [o.opProvisoireId, ...(o.opProvisoireIds || [])];
+export const provisoiresVisesParDefinitif = (o) => [o?.opProvisoireId, ...(o?.opProvisoireIds || [])].filter(Boolean);
 
 // Existe-t-il un OP Annulation encore actif rattaché à ce Provisoire ?
 // Un rattachement rejeté ou supprimé ne compte pas : le Provisoire reste à annuler.
